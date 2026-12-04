@@ -2135,6 +2135,127 @@ body.logged-in-app #app.container {
   color: #0f172a !important;
 }
 
+/* Free Demo Interview Question Cards (Dark Mode Base + Light Mode Overrides) */
+.glass-card.demo-question-card {
+  padding: 1.25rem 1.55rem;
+  border-radius: var(--radius-md);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: rgba(15, 23, 42, 0.85);
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.demo-question-num-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.demo-question-num-badge-1 {
+  background: rgba(14, 165, 233, 0.2);
+  border: 1.5px solid rgba(14, 165, 233, 0.5);
+  color: #38bdf8;
+}
+
+.demo-question-num-badge-2 {
+  background: rgba(139, 92, 246, 0.2);
+  border: 1.5px solid rgba(139, 92, 246, 0.5);
+  color: #a78bfa;
+}
+
+.demo-question-num-badge-3 {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1.5px solid rgba(16, 185, 129, 0.5);
+  color: #34d399;
+}
+
+.badge.demo-question-category {
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.25rem 0.75rem;
+  border-radius: 9999px;
+}
+
+.demo-question-title {
+  font-weight: 700;
+  color: #ffffff;
+  font-size: 1.18rem;
+  line-height: 1.42;
+  margin-bottom: 6px;
+}
+
+.demo-question-subtitle {
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+/* Light Mode Overrides for Free Demo Question Cards */
+[data-theme="light"] .glass-card.demo-question-card {
+  background: #ffffff;
+  border-left: 1px solid #e2e8f0;
+  border-right: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+[data-theme="light"] .glass-card.demo-question-card:hover {
+  border-left-color: #cbd5e1;
+  border-right-color: #cbd5e1;
+  border-bottom-color: #cbd5e1;
+}
+
+[data-theme="light"] .demo-question-num-badge {
+  box-shadow: none;
+}
+
+[data-theme="light"] .demo-question-num-badge-1 {
+  background: #dbeafe;
+  border: 1.5px solid #93c5fd;
+  color: #1d4ed8;
+}
+
+[data-theme="light"] .demo-question-num-badge-2 {
+  background: #ede9fe;
+  border: 1.5px solid #c4b5fd;
+  color: #6d28d9;
+}
+
+[data-theme="light"] .demo-question-num-badge-3 {
+  background: #d1fae5;
+  border: 1.5px solid #6ee7b7;
+  color: #047857;
+}
+
+[data-theme="light"] .badge.demo-question-category {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+}
+
+[data-theme="light"] .demo-question-title {
+  color: #0f172a;
+}
+
+[data-theme="light"] .demo-question-subtitle {
+  color: #475569;
+}
+
 
 
 
