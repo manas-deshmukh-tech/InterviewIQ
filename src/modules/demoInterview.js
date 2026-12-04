@@ -538,16 +538,16 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
         <!-- 3 Demo Question Cards (Horizontal 3-Column Preview) -->
         <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; width: 100%; max-width: 1200px; margin: 0 auto; flex-shrink: 0;">
           ${DEMO_QUESTIONS.map((q, i) => `
-            <div class="glass-card" style="padding: 1.25rem 1.55rem; border-top: 4.5px solid ${['#0ea5e9', '#8b5cf6', '#10b981'][i]}; border-radius: var(--radius-md); text-align: left; display: flex; flex-direction: column; justify-content: space-between; background: rgba(15, 23, 42, 0.85); border-left: 1px solid rgba(255,255,255,0.09); border-right: 1px solid rgba(255,255,255,0.09); border-bottom: 1px solid rgba(255,255,255,0.09); box-shadow: 0 10px 30px rgba(0,0,0,0.35);">
+            <div class="glass-card demo-question-card demo-question-card-${i + 1}" style="border-top: 4.5px solid ${['#0ea5e9', '#8b5cf6', '#10b981'][i]};">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
-                <div style="width: 36px; height: 36px; border-radius: 9px; background: ${['rgba(14,165,233,0.2)', 'rgba(139,92,246,0.2)', 'rgba(16,185,129,0.2)'][i]}; border: 1.5px solid ${['rgba(14,165,233,0.5)', 'rgba(139,92,246,0.5)', 'rgba(16,185,129,0.5)'][i]}; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 1.05rem; color: ${['#38bdf8', '#a78bfa', '#34d399'][i]};">
+                <div class="demo-question-num-badge demo-question-num-badge-${i + 1}">
                   ${i + 1}
                 </div>
-                <span class="badge" style="background: rgba(255,255,255,0.08); font-size: 0.78rem; color: #cbd5e1; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 0.25rem 0.75rem; border-radius: 9999px;">${q.category}</span>
+                <span class="badge demo-question-category">${q.category}</span>
               </div>
               <div>
-                <div style="font-weight: 700; color: #fff; font-size: 1.18rem; line-height: 1.42; margin-bottom: 6px;">${q.question}</div>
-                <div style="font-size: 0.86rem; color: var(--text-muted); font-weight: 500;">Behavioral Assessment</div>
+                <div class="demo-question-title">${q.question}</div>
+                <div class="demo-question-subtitle">Behavioral Assessment</div>
               </div>
             </div>
           `).join('')}
