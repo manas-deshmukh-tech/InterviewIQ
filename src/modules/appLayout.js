@@ -65,18 +65,14 @@ export function renderAppLayout(container, {
           
           <!-- Top: Brand Header -->
           <div>
-            <a href="#" class="app-sidebar-brand" id="sidebar-brand-btn">
-              <div class="app-sidebar-logo-icon">
-                🎯
-              </div>
-              <div>
-                <div class="app-sidebar-brand-text">
-                  <span>Interview</span><span style="color: var(--secondary);">IQ</span>
-                </div>
-                <div style="font-size: 0.74rem; font-weight: 600; color: var(--text-muted); margin-top: 1px;">
-                  AI Mock Interview Platform
-                </div>
-              </div>
+            <a href="#" class="app-sidebar-brand" id="sidebar-brand-btn" aria-label="InterviewIQ Dashboard">
+              <img
+                src="/interviewiq-sidebar-logo.jpg"
+                alt="InterviewIQ"
+                width="1024"
+                height="341"
+                class="app-sidebar-brand-logo"
+              />
             </a>
 
             <!-- Navigation Menu (Clean Icons + Names, No Numbering) -->
