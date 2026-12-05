@@ -103,11 +103,11 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         ` : ''}
 
         ${currentTab === 'signup' ? `
-          <div style="margin: 0.2rem 0; padding: 0.6rem 0.75rem; background: rgba(0,0,0,0.25); border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
-            <label style="display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; font-size: 0.76rem; color: var(--text-secondary); line-height: 1.35;">
-              <input type="checkbox" id="auth-consent" style="margin-top: 2px; accent-color: var(--primary);" required />
-              <span>
-                <strong style="color: #fff;">Candidate Consent:</strong> I agree to the AI evaluation terms and privacy policy.
+          <div class="consent-checkbox-wrapper">
+            <label class="consent-checkbox-card" for="auth-consent">
+              <input type="checkbox" id="auth-consent" class="consent-checkbox-input" required />
+              <span class="consent-checkbox-text">
+                <strong>Candidate Consent:</strong> I agree to the AI evaluation terms and privacy policy.
               </span>
             </label>
           </div>
@@ -448,7 +448,15 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
           const role = 'Candidate';
           const consent = root.querySelector('#auth-consent').checked;
 
-          // Client-side password validation
+          // Client-side consent and password validation
+          if (!consent) {
+            alertBox.style.display = 'block';
+            alertBox.style.background = 'rgba(244,63,94,0.15)';
+            alertBox.style.color = '#fda4af';
+            alertBox.style.border = '1px solid rgba(244,63,94,0.3)';
+            alertBox.textContent = 'Candidate/User consent is mandatory under privacy regulations.';
+            return;
+          }
           if (!password || !password.trim()) {
             alertBox.style.display = 'block';
             alertBox.style.background = 'rgba(244,63,94,0.15)';
