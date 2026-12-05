@@ -94,5 +94,32 @@ test('InterviewIQ — Candidate-Default Registration & Mentor Removal Suite', as
     assert.ok(regCall, 'Register API should have been called');
     const sentPayload = JSON.parse(regCall.options.body);
     assert.equal(sentPayload.role, 'Candidate');
+
+    await assert.rejects(
+      () => authState.register({
+        name: 'No Consent User',
+        email: 'noconsent@example.com',
+        password: 'ValidPassword123!',
+        consent: false
+      }),
+      /consent is mandatory/
+    );
+  });
+
+  await t.test('3. Candidate Consent checkbox HTML and Light/Dark CSS are accessible and unchecked by default', () => {
+    const modalSource = fs.readFileSync(path.resolve('src/modules/authModal.js'), 'utf8');
+    const cssSource = fs.readFileSync(path.resolve('src/styles/main.css'), 'utf8');
+
+    assert.equal(modalSource.includes('for="auth-consent"'), true, 'Label must explicitly reference auth-consent');
+    assert.equal(modalSource.includes('id="auth-consent" class="consent-checkbox-input" required'), true, 'Checkbox must be required and unchecked by default');
+    assert.equal(modalSource.includes('id="auth-consent" class="consent-checkbox-input" checked'), false, 'Checkbox must NOT be pre-checked');
+    assert.equal(modalSource.includes('Candidate Consent:'), true);
+    assert.equal(modalSource.includes('I agree to the AI evaluation terms and privacy policy.'), true);
+
+    assert.equal(cssSource.includes('.consent-checkbox-input'), true);
+    assert.equal(cssSource.includes('width: 22px;'), true);
+    assert.equal(cssSource.includes('height: 22px;'), true);
+    assert.equal(cssSource.includes('.consent-checkbox-input:checked::after'), true);
+    assert.equal(cssSource.includes('[data-theme="light"] .consent-checkbox-input'), true);
   });
 });
