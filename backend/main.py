@@ -225,12 +225,25 @@ def test_ai_connection(current_user: Dict[str, Any] = Depends(sec.get_current_us
 @app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
 def register_user(req: RegisterRequest):
     """
-    Registers a new user account with bcrypt password hashing and an expiring 6-digit OTP.
+    Registers a new Candidate user account with bcrypt password hashing and an expiring 6-digit OTP.
+    Mentor and Administrator self-registration is strictly prohibited; all new public accounts
+    are assigned the canonical 'Candidate' role server-side.
     """
-    if req.role == "Administrator":
+    requested_role = (req.role or "Candidate").strip().lower()
+    if requested_role in ("administrator", "admin"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Administrator accounts cannot be self-registered."
+        )
+    if requested_role == "mentor":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mentor accounts cannot be self-registered. All new accounts are registered as Candidate."
+        )
+    if requested_role not in ("", "candidate", "student"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid account role requested. Public registration only supports Candidate accounts."
         )
     if not req.consent:
         raise HTTPException(
@@ -271,7 +284,8 @@ def register_user(req: RegisterRequest):
         "name": req.name.strip(),
         "email": req.email.lower().strip(),
         "password_hash": password_hash,
-        "role": req.role or "Candidate",
+        # Never trust a browser-supplied role; always enforce canonical Candidate role
+        "role": "Candidate",
         "verified": False,
         "verification_otp": otp,
         "otp_expires_at": otp_expires_at,

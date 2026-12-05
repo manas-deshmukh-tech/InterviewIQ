@@ -40,7 +40,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         </div>
         <h2 style="font-size: 1.35rem; font-weight: 700; color: #fff; line-height: 1.2;">${currentTab === 'login' ? 'Sign In to InterviewIQ' : 'Create an Account'}</h2>
         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.2rem;">
-          ${currentTab === 'login' ? 'Access your explainable interview analytics and progress logs' : 'Role-based access with verified evaluation consent'}
+          ${currentTab === 'login' ? 'Access your explainable interview analytics and progress logs' : 'Create your candidate account with verified evaluation consent'}
         </p>
 
         <!-- Toggle Tabs -->
@@ -59,22 +59,6 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
           <div class="input-group" style="margin-bottom: 0;">
             <label class="input-label" style="font-size: 0.8rem;">Full Name</label>
             <input type="text" id="auth-name" class="input-text" style="padding: 0.55rem 0.8rem; font-size: 0.9rem;" placeholder="e.g. John Doe" required />
-          </div>
-
-          <div class="input-group" style="margin-bottom: 0;">
-            <label class="input-label" style="font-size: 0.8rem;">Role-Based Access Level</label>
-            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.65rem; margin-top: 0.2rem;">
-              <label class="role-selector active" style="cursor: pointer; padding: 0.55rem 0.65rem; border-radius: var(--radius-sm); text-align: center;">
-                <input type="radio" name="auth-role" value="Candidate" checked style="display: none;" />
-                <div class="role-selector-title" style="color: var(--secondary);">Candidate</div>
-                <div class="role-selector-desc">Takes Interviews</div>
-              </label>
-              <label class="role-selector" style="cursor: pointer; padding: 0.55rem 0.65rem; border-radius: var(--radius-sm); text-align: center;">
-                <input type="radio" name="auth-role" value="Mentor" style="display: none;" />
-                <div class="role-selector-title" style="color: var(--accent-purple);">Mentor</div>
-                <div class="role-selector-desc">Reviews Rubrics</div>
-              </label>
-            </div>
           </div>
         ` : ''}
 
@@ -433,25 +417,6 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
       });
     }
 
-    // Role radio highlight visual
-    root.querySelectorAll('.role-selector').forEach(el => {
-      const radio = el.querySelector('input[type="radio"]');
-      if (radio.checked) {
-        el.classList.add('active');
-      }
-      el.addEventListener('click', () => {
-        root.querySelectorAll('.role-selector').forEach(r => {
-          r.classList.remove('active');
-          r.style.borderColor = '';
-          r.style.background = '';
-        });
-        radio.checked = true;
-        el.classList.add('active');
-        el.style.borderColor = '';
-        el.style.background = '';
-      });
-    });
-
     // Handle Auth form submit
     const authForm = root.querySelector('#auth-form');
     if (authForm) {
@@ -480,8 +445,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         } else {
           // Signup flow
           const name = root.querySelector('#auth-name').value.trim();
-          const roleRadio = root.querySelector('input[name="auth-role"]:checked');
-          const role = roleRadio ? roleRadio.value : 'Candidate';
+          const role = 'Candidate';
           const consent = root.querySelector('#auth-consent').checked;
 
           // Client-side password validation
