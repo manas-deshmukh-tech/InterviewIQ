@@ -186,10 +186,15 @@ export const authState = {
     }
   },
 
-  async register({ name, email, password, role, consent }) {
-    if (role === 'Administrator') {
+  async register({ name, email, password, role = 'Candidate', consent }) {
+    const normalizedRole = typeof role === 'string' ? role.trim().toLowerCase() : '';
+    if (normalizedRole === 'administrator' || normalizedRole === 'admin') {
       throw new Error('Administrator accounts cannot be self-registered. Please sign in with existing admin credentials.');
     }
+    if (normalizedRole === 'mentor') {
+      throw new Error('Mentor accounts cannot be self-registered. New accounts are created as Candidate accounts.');
+    }
+    const defaultRole = 'Candidate';
     if (!consent) {
       throw new Error('Candidate/User consent is mandatory under privacy regulations.');
     }
@@ -208,7 +213,7 @@ export const authState = {
       const res = await fetch(`${API_BASE}/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, password, role, consent })
+        body: JSON.stringify({ name, email, password, role: defaultRole, consent })
       });
       if (res.ok) {
         const json = await res.json();

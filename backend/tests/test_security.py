@@ -676,3 +676,59 @@ def test_prehashed_bcrypt_backward_compatibility(client):
     finally:
         from database import delete_user
         delete_user(prehash_user["id"])
+
+
+# ---------------------------------------------------------
+# 9. Default Candidate Role & Mentor Self-Registration Block
+# ---------------------------------------------------------
+def test_registration_defaults_to_candidate_and_blocks_mentor(client):
+    from unittest.mock import patch
+    from database import delete_user
+
+    # 1. Registration omitting role -> defaults strictly to 'Candidate'
+    omitted_email = f"default_cand_{int(time.time() * 1000)}@interviewiq.io"
+    with patch("email_service.send_otp_email", return_value=True):
+        res_default = client.post("/api/auth/register", json={
+            "name": "Default Student",
+            "email": omitted_email,
+            "password": "SecurePassword#2026",
+            "consent": True
+        })
+    assert res_default.status_code == 201
+    created_default = res_default.json()["user"]
+    assert created_default["role"] == "Candidate"
+    try:
+        stored_default = get_user_by_email(omitted_email)
+        assert stored_default["role"] == "Candidate"
+    finally:
+        delete_user(created_default["id"])
+
+    # 2. Registration sending role='Student' -> normalized strictly to canonical 'Candidate'
+    student_email = f"student_cand_{int(time.time() * 1000)}@interviewiq.io"
+    with patch("email_service.send_otp_email", return_value=True):
+        res_student = client.post("/api/auth/register", json={
+            "name": "Student User",
+            "email": student_email,
+            "password": "SecurePassword#2026",
+            "role": "Student",
+            "consent": True
+        })
+    assert res_student.status_code == 201
+    created_student = res_student.json()["user"]
+    assert created_student["role"] == "Candidate"
+    delete_user(created_student["id"])
+
+    # 3. Manually modified API payloads attempting Mentor / Admin / privileged roles -> rejected (400)
+    for blocked_role in ("Mentor", "mentor", "Administrator", "admin", "SuperAdmin"):
+        blocked_email = f"blocked_{blocked_role.lower()}_{int(time.time() * 1000)}@interviewiq.io"
+        with patch("email_service.send_otp_email", return_value=True):
+            res_blocked = client.post("/api/auth/register", json={
+                "name": "Escalation Attempt",
+                "email": blocked_email,
+                "password": "SecurePassword#2026",
+                "role": blocked_role,
+                "consent": True
+            })
+        assert res_blocked.status_code == 400, f"Role '{blocked_role}' must be rejected on public register"
+        assert get_user_by_email(blocked_email) is None
+
