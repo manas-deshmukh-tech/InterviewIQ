@@ -1320,38 +1320,25 @@ body.logged-in-app #app.container {
   align-items: center;
   justify-content: center;
   width: 100%;
-  padding: 0.55rem 0.65rem;
+  padding: 0.25rem 0.25rem 1rem 0.25rem;
   margin-bottom: 1.1rem;
-  border-radius: 12px;
-  background: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
   text-decoration: none;
   box-sizing: border-box;
-  overflow: hidden;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
 .app-sidebar-brand:hover {
   transform: translateY(-1px);
-  border-color: rgba(56, 189, 248, 0.45);
-  box-shadow: 0 6px 18px rgba(2, 132, 199, 0.22);
 }
 
 .app-sidebar-brand:focus-visible {
   outline: 2px solid var(--secondary);
   outline-offset: 2px;
-}
-
-[data-theme="light"] .app-sidebar-brand {
-  background: #ffffff;
-  border-color: rgba(15, 23, 42, 0.08);
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
-}
-
-[data-theme="light"] .app-sidebar-brand:hover {
-  border-color: rgba(79, 70, 229, 0.35);
-  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.12);
+  border-radius: 8px;
 }
 
 .app-sidebar-brand-logo {
@@ -1359,10 +1346,23 @@ body.logged-in-app #app.container {
   width: 100%;
   max-width: 100%;
   height: auto;
-  max-height: 76px;
+  max-height: 78px;
   object-fit: contain;
   object-position: center;
+  background: transparent;
   flex-shrink: 0;
+}
+
+.app-sidebar-brand-logo-light {
+  display: none;
+}
+
+[data-theme="light"] .app-sidebar-brand-logo-dark {
+  display: none;
+}
+
+[data-theme="light"] .app-sidebar-brand-logo-light {
+  display: block;
 }
 
 .app-sidebar-nav {
@@ -1954,7 +1954,7 @@ body.logged-in-app #app.container {
 /* Tablets & Small Laptops */
 @media (max-width: 992px) {
   .app-sidebar-brand {
-    padding: 0.45rem 0.55rem;
+    padding: 0.2rem 0.2rem 0.85rem 0.2rem;
     margin-bottom: 0.9rem;
   }
   .app-sidebar-brand-logo {
@@ -2024,7 +2024,7 @@ body.logged-in-app #app.container {
 /* Mobile Handhelds */
 @media (max-width: 640px) {
   .app-sidebar-brand {
-    padding: 0.4rem 0.5rem;
+    padding: 0.2rem 0.2rem 0.75rem 0.2rem;
     margin-bottom: 0.75rem;
   }
   .app-sidebar-brand-logo {

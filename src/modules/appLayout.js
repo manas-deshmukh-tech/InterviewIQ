@@ -67,11 +67,18 @@ export function renderAppLayout(container, {
           <div>
             <a href="#" class="app-sidebar-brand" id="sidebar-brand-btn" aria-label="InterviewIQ Dashboard">
               <img
-                src="/interviewiq-sidebar-logo.jpg"
+                src="/interviewiq-sidebar-logo-dark.png"
                 alt="InterviewIQ"
                 width="1024"
                 height="341"
-                class="app-sidebar-brand-logo"
+                class="app-sidebar-brand-logo app-sidebar-brand-logo-dark"
+              />
+              <img
+                src="/interviewiq-sidebar-logo.png"
+                alt="InterviewIQ"
+                width="1024"
+                height="341"
+                class="app-sidebar-brand-logo app-sidebar-brand-logo-light"
               />
             </a>
 
