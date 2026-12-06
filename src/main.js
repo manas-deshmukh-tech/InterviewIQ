@@ -9,6 +9,7 @@ import { renderMentorDashboard, renderAdminDashboard } from './modules/roleDashb
 import { renderDemoInterview } from './modules/demoInterview.js';
 import { renderAppLayout } from './modules/appLayout.js';
 import { interviewStore } from './modules/auth.js';
+import { clearDashboardAnalyticsCache } from './modules/dashboardData.js';
 
 // Application State: If no user is logged in, show the landing first page
 let initialUser = authState.getCurrentUser();
@@ -890,8 +891,11 @@ export function renderApp() {
       appContainer,
       state.activeReport,
       () => {
-        state.currentView = 'dashboard';
-        state.activeNavTab = 'my_interviews';
+        clearDashboardAnalyticsCache(state.currentUser?.id);
+        state.activeReport = null;
+        state.activeSetupConfig = null;
+        state.currentView = state.currentUser ? 'dashboard' : 'landing';
+        state.activeNavTab = 'dashboard';
         renderApp();
       },
       (retryConfig) => {

@@ -319,4 +319,74 @@ test('InterviewIQ Student Analytics Dashboard Frontend Suite', async (t) => {
     assert.ok(cssSrc.includes('.app-sidebar-layout') && cssSrc.includes('@media (max-width: 768px)'));
     assert.ok(!renderTrendChartMarkup([]).includes('stroke="#0ea5e9"'));
   });
+
+  await t.test('10. Report Return to Dashboard routes canonically to dashboard (not my_interviews) and clears stale report/setup state', () => {
+    const mainSrc = fs.readFileSync(path.resolve('src/main.js'), 'utf8');
+    const reportBlockMatch = mainSrc.match(/renderFeedbackReport\(([\s\S]*?)\);\s*\n\s*\}\s*else/);
+    assert.ok(reportBlockMatch, 'renderFeedbackReport invocation must exist in src/main.js');
+    const reportBlock = reportBlockMatch[1];
+
+    // Must navigate to canonical 'dashboard' tab, never 'my_interviews'
+    assert.ok(reportBlock.includes("state.activeNavTab = 'dashboard'"), 'Return handler must set activeNavTab to dashboard');
+    assert.ok(!reportBlock.includes("state.activeNavTab = 'my_interviews'"), 'Return handler must not redirect to my_interviews');
+    assert.ok(reportBlock.includes('state.activeReport = null'), 'Return handler must clear activeReport');
+    assert.ok(reportBlock.includes('state.activeSetupConfig = null'), 'Return handler must clear activeSetupConfig');
+    assert.ok(reportBlock.includes('clearDashboardAnalyticsCache'), 'Return handler must invalidate cached dashboard analytics');
+    assert.ok(!reportBlock.includes('authState.logout'), 'Return handler must preserve authenticated student session');
+  });
+
+  await t.test('11. Completing an interview waits for async save before loading fresh Dashboard analytics', async () => {
+    const { interviewStore } = await import('../src/modules/auth.js');
+    const originalFetch = globalThis.fetch;
+    let resolveSaveFetch;
+    const saveGate = new Promise(resolve => { resolveSaveFetch = resolve; });
+
+    globalThis.fetch = async (url, opts = {}) => {
+      if (String(url).includes('/interviews') && opts.method === 'POST') {
+        await saveGate;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            interview: { id: 'inv_saved_backend', userId: 'usr_flow', overallScore: 87, status: 'Completed' }
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    try {
+      const savedLocal = interviewStore.saveInterview({
+        userId: 'usr_flow',
+        role: 'Python Developer',
+        level: 'Mid Level',
+        overallScore: 87,
+        status: 'Completed'
+      });
+      assert.ok(savedLocal.id);
+
+      let waited = false;
+      const waitPromise = interviewStore.waitForPendingSaves().then(() => { waited = true; });
+      await new Promise(r => setTimeout(r, 10));
+      assert.equal(waited, false, 'waitForPendingSaves must wait while POST /api/interviews is in-flight');
+
+      resolveSaveFetch();
+      await waitPromise;
+      assert.equal(waited, true, 'waitForPendingSaves resolves cleanly after save completes');
+
+      const dashRes = await fetchDashboardAnalytics({
+        user: { id: 'usr_flow', name: 'Swayam' },
+        forceRefresh: true,
+        localInterviews: interviewStore.getUserInterviews('usr_flow')
+      });
+      assert.equal(dashRes.data.summary.totalCompleted, 1);
+      assert.equal(dashRes.data.summary.latestScore, 87);
+      assert.equal(dashRes.data.recentInterviews[0].role, 'Python Developer');
+    } finally {
+      globalThis.fetch = originalFetch;
+      localStorage.removeItem('ai_interview_sessions');
+      clearDashboardAnalyticsCache();
+    }
+  });
 });
