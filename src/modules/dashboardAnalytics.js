@@ -937,6 +937,9 @@ export function renderStudentDashboard(container, {
     bindCommonNavigationHandlers(null);
 
     try {
+      if (typeof interviewStore.waitForPendingSaves === 'function') {
+        await interviewStore.waitForPendingSaves();
+      }
       const result = await fetchDashboardAnalytics({
         user,
         dateRange: activeRange,

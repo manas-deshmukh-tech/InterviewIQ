@@ -536,7 +536,14 @@ export const authState = {
   }
 };
 
+const pendingSavePromises = new Set();
+
 export const interviewStore = {
+  async waitForPendingSaves() {
+    if (pendingSavePromises.size === 0) return;
+    await Promise.allSettled(Array.from(pendingSavePromises));
+  },
+
   getAll() {
     return JSON.parse(localStorage.getItem(STORAGE_INTERVIEWS) || '[]');
   },
@@ -633,7 +640,7 @@ export const interviewStore = {
 
     // Authoritative persist to MySQL backend
     try {
-      fetch(`${API_BASE}/interviews`, {
+      const savePromise = fetch(`${API_BASE}/interviews`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify(newEntry)
@@ -650,7 +657,11 @@ export const interviewStore = {
           }
         }
       })
-      .catch(err => console.info('MySQL async save deferred:', err.message));
+      .catch(err => console.info('MySQL async save deferred:', err.message))
+      .finally(() => {
+        pendingSavePromises.delete(savePromise);
+      });
+      pendingSavePromises.add(savePromise);
     } catch (e) {
       // silent
     }
