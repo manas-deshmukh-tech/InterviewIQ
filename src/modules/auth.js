@@ -1,3 +1,5 @@
+import { clearDashboardAnalyticsCache } from './dashboardData.js';
+
 export async function sha256(message) {
   const msgBuffer = new TextEncoder().encode(message);
   const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
@@ -261,6 +263,7 @@ export const authState = {
       if (json.access_token) {
         localStorage.setItem(STORAGE_AUTH_TOKEN, json.access_token);
       }
+      clearDashboardAnalyticsCache();
       this.setCurrentUser(json.user);
       return json.user;
     } else {
@@ -343,6 +346,7 @@ export const authState = {
           if (json.access_token) {
             localStorage.setItem(STORAGE_AUTH_TOKEN, json.access_token);
           }
+          clearDashboardAnalyticsCache();
           this.setCurrentUser(json.user);
           return json.user;
         }
@@ -396,6 +400,7 @@ export const authState = {
   },
 
   logout() {
+    clearDashboardAnalyticsCache();
     localStorage.removeItem(STORAGE_AUTH_TOKEN);
     this.setCurrentUser(null);
   },
@@ -624,6 +629,7 @@ export const interviewStore = {
     // Save to local storage for immediate UI rendering
     interviews.unshift(newEntry);
     localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(interviews));
+    clearDashboardAnalyticsCache(newEntry.userId);
 
     // Authoritative persist to MySQL backend
     try {
@@ -640,6 +646,7 @@ export const interviewStore = {
           if (idx !== -1) {
             all[idx] = { ...newEntry, ...json.interview };
             localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(all));
+            clearDashboardAnalyticsCache(newEntry.userId);
           }
         }
       })
@@ -664,5 +671,6 @@ export const interviewStore = {
     let interviews = this.getAll();
     interviews = interviews.filter(i => i.id !== interviewId);
     localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(interviews));
+    clearDashboardAnalyticsCache();
   }
 };
