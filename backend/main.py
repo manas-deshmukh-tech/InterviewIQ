@@ -22,6 +22,7 @@ import database as db
 import security as sec
 import ai_service
 import question_bank as qb
+import dashboard_analytics as da
 from nlp_analyzer import NLPInterviewAnalyzer
 
 # Initialize SQLite database schema
@@ -1532,6 +1533,29 @@ def generate_questions_endpoint(
             ][:req.count])
         ]
     return {"success": True, "questions": questions}
+
+
+@app.get("/api/dashboard/analytics")
+def get_dashboard_analytics(
+    range: str = Query("all"),
+    current_user: Dict[str, Any] = Depends(sec.get_current_user)
+):
+    """
+    Protected candidate performance analytics endpoint.
+    Strictly returns aggregated analytics belonging to the authenticated user.
+    Never trusts frontend-supplied user IDs and excludes demo or incomplete records.
+    """
+    try:
+        analytics = da.get_student_dashboard_analytics(
+            user=current_user,
+            date_range=range
+        )
+        return {"success": True, **analytics}
+    except ValueError as ve:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(ve)
+        )
 
 
 @app.post("/api/analytics/trends")

@@ -1,6 +1,7 @@
 import { interviewStore, authState } from './auth.js';
 import { renderInterviewSetup } from './interviewSetup.js';
 import { groupInterviewSessions, getSessionScore } from './interviewGrouping.js';
+import { renderStudentDashboard } from './dashboardAnalytics.js';
 
 /**
  * InterviewIQ Authenticated App Shell Layout
@@ -31,6 +32,8 @@ export function renderAppLayout(container, {
 }) {
   const user = currentUser || authState.getCurrentUser() || { id: 'default', name: 'Candidate', email: 'candidate@interviewiq.com', role: 'Candidate' };
   let currentActiveTab = activeTab;
+  let setupOverrideConfig = initialSetupConfig;
+  let activePracticeModuleIdx = null;
 
   function getPageTitle(tab) {
     switch (tab) {
@@ -219,7 +222,7 @@ export function renderAppLayout(container, {
   function renderMainView() {
     switch (currentActiveTab) {
       case 'dashboard':
-        return renderBlankDashboard();
+        return `<div id="subview-dashboard-analytics"></div>`;
       case 'start_interview':
         return `<div id="subview-interview-setup" style="padding: 1.5rem 2.25rem;"></div>`;
       case 'my_interviews':
@@ -229,51 +232,8 @@ export function renderAppLayout(container, {
       case 'my_progress':
         return renderMyProgress();
       default:
-        return renderBlankDashboard();
+        return `<div id="subview-dashboard-analytics"></div>`;
     }
-  }
-
-  /**
-   * 1. Dashboard: Blank page with clean workspace layout
-   */
-  function renderBlankDashboard() {
-    return `
-      <div class="app-main-blank-page fade-in">
-        
-        <!-- The Blank Page Canvas Area -->
-        <div style="flex: 1 1 auto; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 3rem 2rem; box-sizing: border-box;">
-          
-          <!-- Pristine, Distraction-Free Blank Page State -->
-          <div style="width: 100%; max-width: 900px; height: 100%; max-height: 520px; border: 1.5px dashed var(--border-subtle); border-radius: var(--radius-lg); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: rgba(255,255,255,0.01); padding: 2.5rem; box-sizing: border-box;">
-            
-            <div style="width: 64px; height: 64px; border-radius: 16px; background: rgba(2, 132, 199, 0.12); border: 1px solid rgba(2, 132, 199, 0.3); display: flex; align-items: center; justify-content: center; font-size: 2rem; margin-bottom: 1.25rem; box-shadow: 0 4px 18px rgba(2, 132, 199, 0.2);">
-              🎯
-            </div>
-
-            <h2 style="font-size: 1.6rem; font-weight: 800; color: var(--text-main); margin-bottom: 0.5rem; letter-spacing: -0.02em;">
-              Welcome to InterviewIQ
-            </h2>
-
-            <p style="font-size: 0.98rem; color: var(--text-secondary); max-width: 480px; margin: 0 auto 1.65rem; line-height: 1.5;">
-              Your personalized AI mock interview workspace is ready. Select an option from the sidebar to launch a session or track your progress.
-            </p>
-
-            <div style="display: flex; gap: 0.85rem; flex-wrap: wrap; justify-content: center;">
-              <button type="button" class="btn btn-primary" id="blank-start-interview-btn" style="padding: 0.75rem 1.8rem; font-size: 0.95rem; font-weight: 700; border-radius: 9999px; display: inline-flex; align-items: center; gap: 0.45rem;">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                Start Interview
-              </button>
-              <button type="button" class="btn btn-secondary" id="blank-practice-btn" style="padding: 0.75rem 1.6rem; font-size: 0.92rem; border-radius: 9999px;">
-                Practice &amp; Learn
-              </button>
-            </div>
-
-          </div>
-
-        </div>
-
-      </div>
-    `;
   }
 
   /**
@@ -475,44 +435,90 @@ export function renderAppLayout(container, {
         title: 'STAR Behavioral Framework',
         desc: 'Master structured experiential storytelling: Situation, Task, Action, and Measurable Result.',
         questionsCount: '25 Core Prompts',
-        color: '#0ea5e9'
+        color: '#0ea5e9',
+        suggestedRole: 'HR Interview',
+        checklist: [
+          'Open with 1–2 sentences framing the Situation and concrete constraint.',
+          'Define your individual ownership (Task), avoiding vague "we" phrasing.',
+          'Detail 2–3 technical or team Actions and finish with a quantified Result (%, ms, hours saved).'
+        ],
+        samplePrompt: 'Tell me about a time you resolved a high-pressure conflict or production bottleneck with limited time.'
       },
       {
         icon: '💻',
         title: 'Technical Problem Articulation',
         desc: 'Communicate trade-offs, time complexity O(N), and modular architectural decisions under pressure.',
         questionsCount: '40 Technical Scenarios',
-        color: '#8b5cf6'
+        color: '#8b5cf6',
+        suggestedRole: 'Software Developer',
+        checklist: [
+          'State assumptions, edge cases, and input constraints before jumping into details.',
+          'Explain why your chosen data structure or algorithm outperforms alternatives.',
+          'Highlight memory, concurrency, and maintainability trade-offs explicitly.'
+        ],
+        samplePrompt: 'Compare your chosen approach vs brute force in time/space complexity and identify two edge cases.'
       },
       {
         icon: '🏗️',
         title: 'System Design & Scalability',
         desc: 'Practice designing decoupled microservices, database caching, load balancing, and failover.',
         questionsCount: '18 Architecture Cases',
-        color: '#10b981'
+        color: '#10b981',
+        suggestedRole: 'Full Stack Developer',
+        checklist: [
+          'Clarify throughput (QPS), read/write ratio, and latency targets upfront.',
+          'Trace request lifecycle from client through caching, indexing, and persistence.',
+          'Identify single points of failure and explain replication or backpressure recovery.'
+        ],
+        samplePrompt: 'Walk through how you would prevent cache stampedes and scale reads by 50x.'
       },
       {
         icon: '🎙️',
         title: 'Verbal Delivery & Cadence',
         desc: 'Eliminate filler words ("um", "like", "actually") and maintain conversational tempo (125-150 WPM).',
         questionsCount: 'Telemetry Drills',
-        color: '#f59e0b'
+        color: '#f59e0b',
+        suggestedRole: 'General Fresher Interview',
+        checklist: [
+          'Pause silently for 1–2 seconds before answering instead of filling silence with "um" or "basically".',
+          'Use clear signposting ("First… Second… Finally…") so answers stay concise.',
+          'Keep pace steady near 125–150 WPM without rushing endings.'
+        ],
+        samplePrompt: 'Deliver a 60-second structured explanation of your strongest project with zero filler words.'
       },
       {
         icon: '👁️',
         title: 'Webcam Proctor & Body Language',
         desc: 'Improve camera eye contact, posture stability, and confident expression for high-stakes loops.',
         questionsCount: 'Vision Telemetry Guide',
-        color: '#ec4899'
+        color: '#ec4899',
+        suggestedRole: 'General Fresher Interview',
+        checklist: [
+          'Position webcam at eye level with balanced front lighting so your face remains clearly visible.',
+          'Maintain steady posture centered in frame throughout multi-minute responses.',
+          'Keep gaze anchored near the camera lens when delivering key takeaways.'
+        ],
+        samplePrompt: 'Practice looking at the lens while summarizing a 3-point technical architecture answer.'
       },
       {
         icon: '💼',
         title: 'Executive & Cultural Fit (HR)',
         desc: 'Articulate salary expectations, career milestones, conflict resolution, and leadership mindset.',
         questionsCount: '20 HR Questions',
-        color: '#6366f1'
+        color: '#6366f1',
+        suggestedRole: 'HR Interview',
+        checklist: [
+          'Align your 4-pillar self-introduction: identity, core stack, projects, and target contribution.',
+          'Connect personal growth goals honestly to the team\'s engineering culture.',
+          'Support leadership and teamwork claims with specific situations.'
+        ],
+        samplePrompt: 'Introduce yourself in 90 seconds connecting your technical projects to the role you are targeting.'
       }
     ];
+
+    const activeMod = (activePracticeModuleIdx !== null && modules[activePracticeModuleIdx])
+      ? modules[activePracticeModuleIdx]
+      : null;
 
     return `
       <div class="fade-in" style="padding: 1.75rem 2.25rem;">
@@ -526,9 +532,36 @@ export function renderAppLayout(container, {
           </p>
         </div>
 
+        ${activeMod ? `
+          <div class="glass-card" id="practice-active-drill-panel" style="padding: 1.5rem 1.75rem; margin-bottom: 1.5rem; border-left: 4px solid ${activeMod.color}; border-radius: var(--radius-md);">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.85rem;">
+              <div>
+                <span class="badge badge-cyan" style="font-size: 0.7rem; margin-bottom: 0.35rem; display: inline-block;">Focused Practice Guide</span>
+                <h3 style="font-size: 1.2rem; font-weight: 800; color: var(--text-main); margin: 0;">
+                  ${activeMod.icon} ${activeMod.title}
+                </h3>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="practice-close-drill-btn">Close Guide</button>
+            </div>
+            <p style="font-size: 0.88rem; color: var(--text-secondary); margin: 0 0 0.85rem; line-height: 1.5;">${activeMod.desc}</p>
+            <div style="margin-bottom: 1rem;">
+              <strong style="font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); display: block; margin-bottom: 0.45rem;">Action Checklist</strong>
+              <ul style="margin: 0; padding-left: 1.2rem; font-size: 0.86rem; color: var(--text-main); line-height: 1.6;">
+                ${activeMod.checklist.map(step => `<li>${step}</li>`).join('')}
+              </ul>
+            </div>
+            <div style="padding: 0.8rem 1rem; border-radius: var(--radius-sm); background: var(--bg-glass); border: 1px solid var(--border-subtle); font-size: 0.84rem; color: var(--text-secondary); margin-bottom: 1rem;">
+              <strong style="color: var(--text-main);">Drill Prompt:</strong> ${activeMod.samplePrompt}
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="practice-launch-mock-btn" data-role="${activeMod.suggestedRole}" style="border-radius: 9999px; padding: 0.55rem 1.2rem;">
+              Practice in Live Interview (${activeMod.suggestedRole}) →
+            </button>
+          </div>
+        ` : ''}
+
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1.25rem;">
           ${modules.map((m, idx) => `
-            <div class="glass-card" style="padding: 1.35rem 1.5rem; border-top: 3.5px solid ${m.color}; border-radius: var(--radius-md); display: flex; flex-direction: column; justify-content: space-between;">
+            <div class="glass-card" style="padding: 1.35rem 1.5rem; border-top: 3.5px solid ${m.color}; border-radius: var(--radius-md); display: flex; flex-direction: column; justify-content: space-between; ${activePracticeModuleIdx === idx ? `box-shadow: 0 0 0 2px ${m.color}55;` : ''}">
               <div>
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.65rem;">
                   <span style="font-size: 1.65rem;">${m.icon}</span>
@@ -543,7 +576,7 @@ export function renderAppLayout(container, {
               </div>
 
               <button type="button" class="btn btn-secondary btn-sm practice-module-btn" data-idx="${idx}" style="width: 100%; font-size: 0.82rem; font-weight: 600; padding: 0.45rem;">
-                Explore Practice Module →
+                ${activePracticeModuleIdx === idx ? 'Guide Open Above ✓' : 'Explore Practice Module →'}
               </button>
             </div>
           `).join('')}
@@ -721,21 +754,59 @@ export function renderAppLayout(container, {
   }
 
   function bindMainViewEvents() {
-    // Blank page action buttons
-    const blankStartBtn = container.querySelector('#blank-start-interview-btn');
-    if (blankStartBtn) {
-      blankStartBtn.addEventListener('click', () => {
-        currentActiveTab = 'start_interview';
-        if (onTabChange) onTabChange('start_interview');
+    // Student Performance Analytics Dashboard subview
+    if (currentActiveTab === 'dashboard') {
+      const dashRoot = container.querySelector('#subview-dashboard-analytics');
+      if (dashRoot) {
+        renderStudentDashboard(dashRoot, {
+          currentUser: user,
+          onNavigateTab: (nextTab) => {
+            currentActiveTab = nextTab;
+            if (onTabChange) onTabChange(nextTab);
+            render();
+          },
+          onStartInterviewWithConfig: (cfg) => {
+            setupOverrideConfig = cfg;
+            currentActiveTab = 'start_interview';
+            if (onTabChange) onTabChange('start_interview');
+            render();
+          },
+          onOpenPracticeModule: (modIdx) => {
+            activePracticeModuleIdx = Number.isFinite(Number(modIdx)) ? Number(modIdx) : 0;
+            currentActiveTab = 'practice_learn';
+            if (onTabChange) onTabChange('practice_learn');
+            render();
+          },
+          onViewReport: (inv) => {
+            if (onViewReport) onViewReport(inv);
+          }
+        });
+      }
+    }
+
+    // Practice & Learn module drills
+    container.querySelectorAll('.practice-module-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activePracticeModuleIdx = Number(btn.dataset.idx ?? 0);
+        render();
+      });
+    });
+
+    const closeDrillBtn = container.querySelector('#practice-close-drill-btn');
+    if (closeDrillBtn) {
+      closeDrillBtn.addEventListener('click', () => {
+        activePracticeModuleIdx = null;
         render();
       });
     }
 
-    const blankPracticeBtn = container.querySelector('#blank-practice-btn');
-    if (blankPracticeBtn) {
-      blankPracticeBtn.addEventListener('click', () => {
-        currentActiveTab = 'practice_learn';
-        if (onTabChange) onTabChange('practice_learn');
+    const launchPracticeMockBtn = container.querySelector('#practice-launch-mock-btn');
+    if (launchPracticeMockBtn) {
+      launchPracticeMockBtn.addEventListener('click', () => {
+        const targetRole = launchPracticeMockBtn.dataset.role;
+        setupOverrideConfig = targetRole ? { role: targetRole } : null;
+        currentActiveTab = 'start_interview';
+        if (onTabChange) onTabChange('start_interview');
         render();
       });
     }
@@ -795,7 +866,7 @@ export function renderAppLayout(container, {
               onStartActiveInterview(setupConfig);
             }
           },
-          initialSetupConfig
+          setupOverrideConfig
         );
       }
     }

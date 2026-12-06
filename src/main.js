@@ -850,6 +850,8 @@ export function renderApp() {
       onSignOut: () => {
         authState.logout();
         state.currentUser = null;
+        state.activeReport = null;
+        state.activeSetupConfig = null;
         state.activeNavTab = 'dashboard';
         state.currentView = 'landing';
         renderApp();
