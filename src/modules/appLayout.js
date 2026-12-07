@@ -641,9 +641,9 @@ export function renderAppLayout(container, {
           <div class="glass-card" style="padding: 1.25rem 1.5rem; border-radius: var(--radius-md);">
             <div style="font-size: 0.74rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Target Track</div>
             <div style="font-size: 1.25rem; font-weight: 800; color: #a78bfa; margin: 0.5rem 0 0.25rem;">
-              ${user.targetRole || 'Full Stack Engineer'}
+              ${user.targetRole || 'Not set'}
             </div>
-            <div style="font-size: 0.74rem; color: var(--text-muted);">Level: ${user.level || 'Mid Level'}</div>
+            <div style="font-size: 0.74rem; color: var(--text-muted);">Level: ${user.level || 'Not set'}</div>
           </div>
 
         </div>

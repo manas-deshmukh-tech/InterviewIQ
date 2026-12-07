@@ -55,8 +55,8 @@ class RegisterRequest(BaseModel):
     passwordHash: Optional[str] = None  # Backward compatibility
     role: Optional[str] = "Candidate"
     consent: Optional[bool] = True
-    targetRole: Optional[str] = "Full Stack Engineer"
-    level: Optional[str] = "Mid Level"
+    targetRole: Optional[str] = None
+    level: Optional[str] = None
 
 
 class LoginRequest(BaseModel):
@@ -293,8 +293,8 @@ def register_user(req: RegisterRequest):
         "otp_attempts": 0,
         "otp_last_sent_at": now_iso,
         "consent_date": now_iso,
-        "target_role": req.targetRole or "Full Stack Engineer",
-        "level": req.level or "Mid Level",
+        "target_role": (req.targetRole or "").strip() or None,
+        "level": (req.level or "").strip() or None,
         "avatar": f"https://api.dicebear.com/7.x/initials/svg?seed={req.name}&backgroundColor=0284c7,4f46e5,7c3aed",
         "created_at": now_iso
     }
@@ -592,7 +592,17 @@ def update_user_profile(
     Uses strict parameterized column whitelisting to prevent SQL injection.
     """
     sec.verify_owner_or_admin(current_user, user_id)
-    fields = {k: v for k, v in req.dict().items() if v is not None}
+    raw_fields = req.model_dump(exclude_unset=True) if hasattr(req, "model_dump") else req.dict(exclude_unset=True)
+    fields: Dict[str, Any] = {}
+    if "name" in raw_fields and raw_fields["name"] is not None:
+        fields["name"] = raw_fields["name"].strip()
+    if "targetRole" in raw_fields or "target_role" in raw_fields:
+        raw_track = raw_fields["targetRole"] if "targetRole" in raw_fields else raw_fields["target_role"]
+        fields["target_role"] = (raw_track or "").strip() or None
+    if "level" in raw_fields:
+        fields["level"] = (raw_fields["level"] or "").strip() or None
+    if "avatar" in raw_fields:
+        fields["avatar"] = raw_fields["avatar"]
     updated = db.update_user(user_id, fields)
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
