@@ -89,7 +89,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
               Welcome back, ${currentUser.name || (currentUser.email ? currentUser.email.split('@')[0] : 'Candidate')}
             </h1>
             <p style="font-size: 0.95rem; color: var(--text-secondary); margin-top: 0.2rem;">
-              Target Track: <strong style="color: #fff;">${currentUser.targetRole || 'Full Stack Engineer'}</strong> • Level: <strong style="color: #fff;">${currentUser.level || 'Mid Level'}</strong>
+              Target Track: <strong style="color: #fff;">${currentUser.targetRole || 'Not set'}</strong> • Level: <strong style="color: #fff;">${currentUser.level || 'Not set'}</strong>
             </p>
           </div>
 

@@ -17,6 +17,22 @@ const STORAGE_DEMO_INTERVIEWS = 'ai_interview_demo_sessions';
 const STORAGE_CUSTOM_QUESTIONS = 'ai_interview_custom_questions';
 export const STORAGE_AUTH_TOKEN = 'ai_interview_token';
 
+function normalizeOptionalProfileValue(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function normalizeUserProfile(user) {
+  if (!user || typeof user !== 'object') return user;
+  const rawTrack = user.targetRole !== undefined ? user.targetRole : user.target_role;
+  const normalizedTrack = normalizeOptionalProfileValue(rawTrack);
+  user.targetRole = normalizedTrack;
+  user.target_role = normalizedTrack;
+  user.level = normalizeOptionalProfileValue(user.level);
+  return user;
+}
+
 function normalizeNetworkError(e) {
   if (e && (e.name === 'TypeError' || e.message === 'Load failed' || (e.message && e.message.includes('fetch')) || (e.message && e.message.includes('NetworkError')))) {
     return new Error('Could not connect to backend server. Please verify the API is running.');
@@ -175,7 +191,7 @@ export const authState = {
     try {
       const u = JSON.parse(raw);
       if (u && typeof u === 'object') {
-        u.targetRole = u.targetRole || u.target_role || 'Full Stack Engineer';
+        normalizeUserProfile(u);
         if (!u.name && u.email) {
           const prefix = u.email.split('@')[0];
           u.name = prefix.charAt(0).toUpperCase() + prefix.slice(1);
@@ -387,8 +403,7 @@ export const authState = {
         user.then(resolved => this.setCurrentUser(resolved));
         return;
       }
-      user.targetRole = user.targetRole || user.target_role || 'Full Stack Engineer';
-      user.target_role = user.targetRole;
+      normalizeUserProfile(user);
       if (!user.name && user.email) {
         const prefix = user.email.split('@')[0];
         user.name = prefix.charAt(0).toUpperCase() + prefix.slice(1);
@@ -406,30 +421,64 @@ export const authState = {
   },
 
   async updateUser(userId, updatedFields) {
-    // 1. Try Python SQLite API
-    try {
-      await fetch(`${API_BASE}/auth/user/${userId}`, {
-        method: 'PUT',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(updatedFields)
-      });
-    } catch (e) {
-      // silent
+    const normalizedUpdates = { ...updatedFields };
+    if ('targetRole' in normalizedUpdates || 'target_role' in normalizedUpdates) {
+      const cleanTrack = normalizeOptionalProfileValue(
+        normalizedUpdates.targetRole !== undefined ? normalizedUpdates.targetRole : normalizedUpdates.target_role
+      );
+      normalizedUpdates.targetRole = cleanTrack;
+      normalizedUpdates.target_role = cleanTrack;
+    }
+    if ('level' in normalizedUpdates) {
+      normalizedUpdates.level = normalizeOptionalProfileValue(normalizedUpdates.level);
     }
 
-    // 2. Sync local
+    let apiUpdatedUser = null;
+
+    // 1. Try Python SQLite/MySQL API
+    try {
+      const res = await fetch(`${API_BASE}/auth/user/${userId}`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(normalizedUpdates)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.detail || 'Failed to update profile.');
+      }
+      if (json.success && json.user) {
+        apiUpdatedUser = normalizeUserProfile({ ...json.user });
+      }
+    } catch (e) {
+      const isNetworkError = e && (
+        e.name === 'TypeError' ||
+        e.message === 'Load failed' ||
+        (e.message && (e.message.includes('fetch') || e.message.includes('NetworkError')))
+      );
+      if (!isNetworkError || localStorage.getItem(STORAGE_AUTH_TOKEN)) {
+        throw normalizeNetworkError(e);
+      }
+    }
+
+    // 2. Sync local cache only after API succeeds (or offline fallback without token)
     let users = this.getUsers();
     const index = users.findIndex(u => u.id === userId);
+    const mergedUser = normalizeUserProfile(
+      apiUpdatedUser
+        ? { ...(index !== -1 ? users[index] : {}), ...apiUpdatedUser }
+        : { ...(index !== -1 ? users[index] : { id: userId }), ...normalizedUpdates }
+    );
     if (index !== -1) {
-      users[index] = { ...users[index], ...updatedFields };
-      localStorage.setItem(STORAGE_USERS, JSON.stringify(users));
-      const current = this.getCurrentUser();
-      if (current && current.id === userId) {
-        this.setCurrentUser(users[index]);
-      }
-      return users[index];
+      users[index] = mergedUser;
+    } else if (apiUpdatedUser) {
+      users.push(mergedUser);
     }
-    return updatedFields;
+    localStorage.setItem(STORAGE_USERS, JSON.stringify(users));
+    const current = this.getCurrentUser();
+    if (current && current.id === userId) {
+      this.setCurrentUser(mergedUser);
+    }
+    return mergedUser;
   },
 
   async changePassword(userId, currentPassword, newPassword) {

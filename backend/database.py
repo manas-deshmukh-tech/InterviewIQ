@@ -280,8 +280,8 @@ def init_db(use_test_db: bool = False):
                 verification_otp VARCHAR(10) NULL,
                 otp_expires_at VARCHAR(35) NULL,
                 consent_date VARCHAR(35) NULL,
-                target_role VARCHAR(100) NULL DEFAULT 'Full Stack Engineer',
-                level VARCHAR(50) NULL DEFAULT 'Mid Level',
+                target_role VARCHAR(100) NULL DEFAULT NULL,
+                level VARCHAR(50) NULL DEFAULT NULL,
                 avatar VARCHAR(500) NULL,
                 created_at VARCHAR(35) NOT NULL,
                 otp_attempts INT NOT NULL DEFAULT 0,
@@ -315,6 +315,16 @@ def init_db(use_test_db: bool = False):
         ]:
             try:
                 cursor.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_type};")
+            except Exception:
+                pass
+
+        # Drop silent profile track/level defaults on existing MySQL tables without modifying stored user rows
+        for col_alter in [
+            "ALTER TABLE users MODIFY COLUMN target_role VARCHAR(100) NULL DEFAULT NULL;",
+            "ALTER TABLE users MODIFY COLUMN level VARCHAR(50) NULL DEFAULT NULL;"
+        ]:
+            try:
+                cursor.execute(col_alter)
             except Exception:
                 pass
 
@@ -420,8 +430,8 @@ def init_db(use_test_db: bool = False):
                 verification_otp TEXT,
                 otp_expires_at TEXT,
                 consent_date TEXT,
-                target_role TEXT DEFAULT 'Full Stack Engineer',
-                level TEXT DEFAULT 'Mid Level',
+                target_role TEXT DEFAULT NULL,
+                level TEXT DEFAULT NULL,
                 avatar TEXT,
                 created_at TEXT,
                 otp_attempts INTEGER DEFAULT 0,
@@ -658,10 +668,20 @@ def list_users(use_test_db: bool = False) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def _clean_optional_text(value: Any) -> Optional[str]:
+    """Normalizes empty/whitespace optional profile text to None."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text if text else None
+
+
 def create_user(user: Dict[str, Any], use_test_db: bool = False) -> Dict[str, Any]:
     """Inserts a new user record using strictly parameterized queries."""
     conn = get_connection(use_test_db=use_test_db)
     cursor = conn.cursor()
+    target_role = _clean_optional_text(user.get("target_role"))
+    level = _clean_optional_text(user.get("level"))
     cursor.execute("""
         INSERT INTO users (id, name, email, password_hash, role, verified, verification_otp, otp_expires_at, consent_date, target_role, level, avatar, created_at, otp_attempts, otp_last_sent_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -669,15 +689,16 @@ def create_user(user: Dict[str, Any], use_test_db: bool = False) -> Dict[str, An
         user["id"], user["name"], user["email"], user["password_hash"],
         user.get("role", "Candidate"), 1 if user.get("verified", False) else 0,
         user.get("verification_otp"), user.get("otp_expires_at"),
-        user.get("consent_date"), user.get("target_role", "Full Stack Engineer"),
-        user.get("level", "Mid Level"), user.get("avatar"),
+        user.get("consent_date"), target_role,
+        level, user.get("avatar"),
         user.get("created_at", datetime.utcnow().isoformat()),
         int(user.get("otp_attempts") or 0),
         user.get("otp_last_sent_at")
     ))
     conn.commit()
     conn.close()
-    return sanitize_user(user)
+    sanitized_payload = {**user, "target_role": target_role, "level": level}
+    return sanitize_user(sanitized_payload)
 
 
 def update_user(user_id: str, fields: Dict[str, Any], use_test_db: bool = False) -> Optional[Dict[str, Any]]:

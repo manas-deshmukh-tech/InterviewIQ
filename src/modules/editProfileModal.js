@@ -1,5 +1,14 @@
 import { authState } from './auth.js';
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab = 'info') {
   const existing = document.getElementById('edit-profile-modal-root');
   if (existing) existing.remove();
@@ -116,11 +125,11 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
             </div>
             <div class="profile-info-item">
               <div class="label">Target Engineering Track</div>
-              <div class="value">${currentUser.targetRole || 'Full Stack Engineer'}</div>
+              <div class="value">${currentUser.targetRole ? escapeHtml(currentUser.targetRole) : 'Not set'}</div>
             </div>
             <div class="profile-info-item">
               <div class="label">Experience Level</div>
-              <div class="value">${currentUser.level || 'Mid Level'}</div>
+              <div class="value">${currentUser.level ? escapeHtml(currentUser.level) : 'Not set'}</div>
             </div>
           </div>
         </div>
@@ -156,15 +165,19 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
 
           <div class="input-group">
             <label class="input-label" for="edit-profile-target-role">Target Engineering Track</label>
-            <input type="text" id="edit-profile-target-role" class="input-text" value="${currentUser.targetRole || 'Full Stack Engineer'}" placeholder="e.g. Full Stack Engineer, ML Engineer" />
+            <input type="text" id="edit-profile-target-role" class="input-text" value="${escapeHtml(currentUser.targetRole || '')}" placeholder="e.g. Full Stack Engineer, ML Engineer" />
           </div>
 
           <div class="input-group">
             <label class="input-label" for="edit-profile-level">Experience Level</label>
             <select id="edit-profile-level" class="input-text" style="background: #1e293b; color: #fff;">
+              <option value="" ${!currentUser.level ? 'selected' : ''}>Not set</option>
               <option value="Entry Level" ${currentUser.level === 'Entry Level' ? 'selected' : ''}>Entry Level (0-2 yrs)</option>
               <option value="Mid Level" ${currentUser.level === 'Mid Level' ? 'selected' : ''}>Mid Level (3-5 yrs)</option>
               <option value="Senior Level" ${currentUser.level === 'Senior Level' ? 'selected' : ''}>Senior Level (5+ yrs)</option>
+              ${currentUser.level && !['Entry Level', 'Mid Level', 'Senior Level'].includes(currentUser.level)
+                ? `<option value="${escapeHtml(currentUser.level)}" selected>${escapeHtml(currentUser.level)}</option>`
+                : ''}
             </select>
           </div>
 
@@ -353,11 +366,11 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
       }
 
       if (form) {
-        form.addEventListener('submit', (e) => {
+        form.addEventListener('submit', async (e) => {
           e.preventDefault();
           const newName = root.querySelector('#edit-profile-name').value.trim();
-          const newTargetRole = root.querySelector('#edit-profile-target-role').value.trim();
-          const newLevel = root.querySelector('#edit-profile-level').value;
+          const newTargetRole = root.querySelector('#edit-profile-target-role').value.trim() || null;
+          const newLevel = root.querySelector('#edit-profile-level').value.trim() || null;
 
           if (!newName) {
             showAlert('Full Name is required.');
@@ -365,7 +378,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
           }
 
           try {
-            const updated = authState.updateUser(currentUser.id, {
+            const updated = await authState.updateUser(currentUser.id, {
               name: newName,
               targetRole: newTargetRole,
               level: newLevel,
