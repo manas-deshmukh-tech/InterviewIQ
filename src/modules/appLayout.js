@@ -682,16 +682,18 @@ export function renderAppLayout(container, {
     `;
   }
 
+  function navigateToTab(tab) {
+    if (!tab || tab === currentActiveTab) return;
+    currentActiveTab = tab;
+    if (onTabChange) onTabChange(tab);
+    render();
+  }
+
   function bindSidebarEvents() {
     // Navigation item click
     container.querySelectorAll('.app-sidebar-nav-item').forEach(btn => {
       btn.addEventListener('click', () => {
-        const tab = btn.dataset.tab;
-        if (tab && tab !== currentActiveTab) {
-          currentActiveTab = tab;
-          if (onTabChange) onTabChange(tab);
-          render();
-        }
+        navigateToTab(btn.dataset.tab);
       });
     });
 
@@ -811,15 +813,12 @@ export function renderAppLayout(container, {
       });
     }
 
-    // History start button
-    const historyStartBtn = container.querySelector('#history-start-btn') || container.querySelector('#empty-history-start-btn');
-    if (historyStartBtn) {
-      historyStartBtn.addEventListener('click', () => {
-        currentActiveTab = 'start_interview';
-        if (onTabChange) onTabChange('start_interview');
-        render();
+    // History start buttons (header "New Interview" and empty-state "Start Your First Interview")
+    container.querySelectorAll('#history-start-btn, #empty-history-start-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        navigateToTab('start_interview');
       });
-    }
+    });
 
     // View report buttons (supports both main row and expanded attempt drawer buttons)
     container.querySelectorAll('.view-report-btn').forEach(btn => {
