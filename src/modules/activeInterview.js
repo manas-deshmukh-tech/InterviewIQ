@@ -2,6 +2,7 @@ import { SpeechEngine } from './speechEngine.js';
 import { evaluateAnswer, evaluateAnswerAsync } from './scoringEngine.js';
 import { PERSONAS, getInterviewer } from '../data/questionBank.js';
 import { FaceAnalysisEngine, renderFaceAlertOverlay } from './faceAnalysisEngine.js';
+import { renderTelemetryMetricsHTML, setTranscriptBoxState } from './liveInterviewUI.js';
 
 // AI Interviewer default metadata fallback
 const DEFAULT_INTERVIEWER = {
@@ -66,10 +67,10 @@ class HumanAvatarController {
         const wave = Math.sin(Date.now() * 0.012 + idx * 0.8) * 0.5 + 0.5;
         const h = Math.max(4, Math.round(baseH * wave + 4));
         bar.style.height = `${h}px`;
-        bar.style.background = '#0ea5e9';
+        bar.classList.add('is-speaking');
       } else {
         bar.style.height = '4px';
-        bar.style.background = '#334155';
+        bar.classList.remove('is-speaking');
       }
     });
   }
@@ -82,18 +83,20 @@ class HumanAvatarController {
 
     if (status === 'speaking') {
       badge.className = 'badge badge-cyan avatar-live-status-badge';
-      badge.innerHTML = `<span style="width: 6px; height: 6px; border-radius: 50%; background: #38bdf8; animation: demo-dot-blink 0.8s infinite; display: inline-block; margin-right: 4px;"></span> Speaking Now`;
+      badge.innerHTML = `<span style="width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: demo-dot-blink 0.8s infinite; display: inline-block; margin-right: 4px;"></span> Speaking Now`;
       if (ring) {
-        ring.style.boxShadow = '0 0 35px rgba(14,165,233,0.5), 0 0 60px rgba(99,102,241,0.3)';
-        ring.style.borderColor = '#0ea5e9';
+        ring.classList.add('is-speaking');
+        ring.style.boxShadow = '';
+        ring.style.borderColor = '';
       }
       if (wrapper) wrapper.classList.add('avatar-frame-speaking');
     } else {
       badge.className = 'badge badge-purple avatar-live-status-badge';
       badge.innerHTML = `👂 Listening Attentively`;
       if (ring) {
-        ring.style.boxShadow = '0 0 20px rgba(99,102,241,0.2)';
-        ring.style.borderColor = 'rgba(255,255,255,0.12)';
+        ring.classList.remove('is-speaking');
+        ring.style.boxShadow = '';
+        ring.style.borderColor = '';
       }
       if (wrapper) wrapper.classList.remove('avatar-frame-speaking');
     }
@@ -341,119 +344,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     const metricsContainer = container.querySelector('#active-video-metrics');
     if (!metricsContainer) return;
 
-    const isDetected = Boolean(faceResult.faceDetected);
-    let presenceLabel = 'No Face Detected';
-    let presenceColor = '#ef4444';
-    let presenceIcon = '⚠️';
-
-    if (isDetected) {
-      const confPct = Math.round((faceResult.detectionConfidence || 0.95) * 100);
-      presenceLabel = `Face Verified (${confPct}%)`;
-      presenceColor = '#34d399';
-      presenceIcon = '👤';
-    } else if (faceResult.state === 'MULTIPLE_FACES') {
-      presenceLabel = 'Multiple Faces Detected';
-      presenceColor = '#f59e0b';
-      presenceIcon = '👥';
-    } else if (faceResult.state === 'LOW_CONFIDENCE') {
-      presenceLabel = 'Detection Uncertain';
-      presenceColor = '#f59e0b';
-      presenceIcon = '⚠️';
-    } else if (faceResult.state === 'CAMERA_UNAVAILABLE') {
-      presenceLabel = 'Camera Offline';
-      presenceColor = '#64748b';
-      presenceIcon = '📷';
-    } else if (faceResult.state === 'DETECTOR_UNAVAILABLE') {
-      presenceLabel = 'Detector Unavailable';
-      presenceColor = '#f59e0b';
-      presenceIcon = '⚠️';
-    } else if (faceResult.state === 'INITIALIZING') {
-      presenceLabel = 'Initializing Model...';
-      presenceColor = '#38bdf8';
-      presenceIcon = '🔄';
-    } else {
-      presenceLabel = 'No Face Detected';
-      presenceColor = '#ef4444';
-      presenceIcon = '⚠️';
-    }
-
-    // STRICT GATING: When face is not detected, all face-dependent metrics are Unavailable (—)
-    const composureVal = isDetected && faceResult.composureScore !== null ? `${faceResult.composureScore}%` : '—';
-    const composureWidth = isDetected && faceResult.composureScore !== null ? `${faceResult.composureScore}%` : '0%';
-    const demeanorLabel = isDetected ? (faceResult.dominantState || 'Confident & Composed') : 'Unavailable';
-    const demeanorColor = isDetected ? (faceResult.dominantColor || '#10b981') : '#64748b';
-
-    const eyeContactVal = isDetected && faceResult.eyeContactScore !== null ? `${faceResult.eyeContactScore}%` : '—';
-    const eyeContactWidth = isDetected && faceResult.eyeContactScore !== null ? `${faceResult.eyeContactScore}%` : '0%';
-
-    const stabilityVal = isDetected && faceResult.stabilityScore !== null ? `${faceResult.stabilityScore}%` : '—';
-    const stabilityWidth = isDetected && faceResult.stabilityScore !== null ? `${faceResult.stabilityScore}%` : '0%';
-
-    const presencePct = faceResult.facePresencePct ?? 0;
-
-    metricsContainer.innerHTML = `
-      <!-- Face Presence & Proctoring Status -->
-      <div style="background: rgba(0,0,0,0.35); padding: 0.3rem 0.55rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; justify-content: center; flex: 1;">
-        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.65rem; margin-bottom: 2px;">
-          <span style="color: #94a3b8; display: flex; align-items: center; gap: 0.25rem;">
-            <span>${presenceIcon}</span> Face Presence
-          </span>
-          <span style="color: ${presenceColor}; font-weight: 700; font-family: var(--font-mono); font-size: 0.68rem;">
-            ${presenceLabel}
-          </span>
-        </div>
-        <div style="height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden;">
-          <div style="height: 100%; width: ${presencePct}%; background: ${presenceColor}; border-radius: 2px; transition: width 0.7s ease;"></div>
-        </div>
-      </div>
-
-      <!-- Facial Composure & Demeanor -->
-      <div style="background: rgba(0,0,0,0.35); padding: 0.3rem 0.55rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; justify-content: center; flex: 1;">
-        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.65rem; margin-bottom: 2px;">
-          <span style="color: #94a3b8; display: flex; align-items: center; gap: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-            <span>${isDetected ? (faceResult.dominantIcon || '👔') : '—'}</span> Composure: <strong style="color: ${demeanorColor}; margin-left: 2px;">${demeanorLabel}</strong>
-          </span>
-          <span style="color: ${demeanorColor}; font-weight: 700; font-family: var(--font-mono);">${composureVal}</span>
-        </div>
-        <div style="height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden;">
-          <div style="height: 100%; width: ${composureWidth}; background: ${demeanorColor}; border-radius: 2px; transition: width 0.7s ease;"></div>
-        </div>
-      </div>
-
-      <!-- Eye Contact Alignment -->
-      <div style="background: rgba(0,0,0,0.35); padding: 0.3rem 0.55rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; justify-content: center; flex: 1;">
-        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.65rem; margin-bottom: 2px;">
-          <span style="color: #94a3b8; display: flex; align-items: center; gap: 0.25rem;">
-            <span>👁️</span> Eye Contact Poise
-          </span>
-          <span style="color: ${isDetected ? '#38bdf8' : '#64748b'}; font-weight: 700; font-family: var(--font-mono);">${eyeContactVal}</span>
-        </div>
-        <div style="height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden;">
-          <div style="height: 100%; width: ${eyeContactWidth}; background: #38bdf8; border-radius: 2px; transition: width 0.7s ease;"></div>
-        </div>
-      </div>
-
-      <!-- Head & Posture Stability -->
-      <div style="background: rgba(0,0,0,0.35); padding: 0.3rem 0.55rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; justify-content: center; flex: 1;">
-        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.65rem; margin-bottom: 2px;">
-          <span style="color: #94a3b8; display: flex; align-items: center; gap: 0.25rem;">
-            <span>🎥</span> Posture Stability
-          </span>
-          <span style="color: ${isDetected ? '#a78bfa' : '#64748b'}; font-weight: 700; font-family: var(--font-mono);">${stabilityVal}</span>
-        </div>
-        <div style="height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden;">
-          <div style="height: 100%; width: ${stabilityWidth}; background: #a78bfa; border-radius: 2px; transition: width 0.7s ease;"></div>
-        </div>
-      </div>
-          <div style="height: 100%; width: ${stabilityVal}%; background: #a78bfa; border-radius: 2px; transition: width 0.7s ease;"></div>
-        </div>
-      </div>
-
-      <div style="font-size: 0.58rem; color: #64748b; line-height: 1.15; padding: 2px 2px; display: flex; justify-content: space-between;">
-        <span>Real-time Vision Proctoring</span>
-        <span>${presencePct}% active presence</span>
-      </div>
-    `;
+    metricsContainer.innerHTML = renderTelemetryMetricsHTML(faceResult);
   }
 
   function speakCurrentQuestion() {
@@ -491,9 +382,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         liveFillers = fillers;
         livePauses = pauses;
         const transcriptEl = container.querySelector('#active-transcript-box');
-        if (transcriptEl) {
-          transcriptEl.textContent = transcript || 'Listening to your speech...';
-        }
+        setTranscriptBoxState(
+          transcriptEl,
+          transcript ? 'live' : 'listening',
+          transcript || 'Listening to your speech...'
+        );
         const fillerCountEl = container.querySelector('#active-filler-count');
         if (fillerCountEl) {
           fillerCountEl.textContent = `${fillers.length} fillers`;
@@ -563,7 +456,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       const manualInput = container.querySelector('#active-manual-input');
       if (manualInput) manualInput.value = '';
       const transcriptBox = container.querySelector('#active-transcript-box');
-      if (transcriptBox) transcriptBox.textContent = 'Listening for your spoken answer...';
+      setTranscriptBoxState(transcriptBox, 'standby', 'Listening for your spoken answer...');
       speakCurrentQuestion();
     } else {
       isAskingFollowUp = false;
@@ -578,7 +471,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         const manualInput = container.querySelector('#active-manual-input');
         if (manualInput) manualInput.value = '';
         const transcriptBox = container.querySelector('#active-transcript-box');
-        if (transcriptBox) transcriptBox.textContent = 'Listening for your spoken answer...';
+        setTranscriptBoxState(transcriptBox, 'standby', 'Listening for your spoken answer...');
         speakCurrentQuestion();
       } else {
         finishInterviewRound();
@@ -691,19 +584,25 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     const transcriptBox = container.querySelector('#active-transcript-box');
     if (transcriptBox && !liveTranscript) {
       if (interviewState === 'RECORDING') {
-        transcriptBox.style.color = '#38bdf8';
-        transcriptBox.style.fontStyle = 'normal';
-        transcriptBox.textContent = answerMode === 'auto'
-          ? '🎙️ Direct auto-listening active: Speak your answer into your mic...'
-          : '🎙️ Microphone active: Speak your answer into your mic...';
+        setTranscriptBoxState(
+          transcriptBox,
+          'listening',
+          answerMode === 'auto'
+            ? '🎙️ Direct auto-listening active: Speak your answer into your mic...'
+            : '🎙️ Microphone active: Speak your answer into your mic...'
+        );
       } else if (isBotSpeaking) {
-        transcriptBox.style.color = 'var(--text-secondary)';
-        transcriptBox.style.fontStyle = 'italic';
-        transcriptBox.textContent = `${interviewerName} is speaking... System will ${answerMode === 'auto' ? 'auto-listen' : 'wait for you'} next.`;
+        setTranscriptBoxState(
+          transcriptBox,
+          'standby',
+          `${interviewerName} is speaking... System will ${answerMode === 'auto' ? 'auto-listen' : 'wait for you'} next.`
+        );
       } else {
-        transcriptBox.style.color = 'var(--text-secondary)';
-        transcriptBox.style.fontStyle = 'italic';
-        transcriptBox.textContent = 'Microphone standby. Click "Speak Your Answer" or type below to respond.';
+        setTranscriptBoxState(
+          transcriptBox,
+          'standby',
+          'Microphone standby. Click "Speak Your Answer" or type below to respond.'
+        );
       }
     }
 
@@ -770,8 +669,8 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         `;
       } else {
         actionContainer.innerHTML = `
-          <div style="font-size: 0.85rem; color: #38bdf8; font-weight: 600; display: flex; align-items: center; gap: 0.4rem;">
-            <span style="width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; animation: demo-dot-blink 0.8s infinite;"></span>
+          <div class="active-speaking-status">
+            <span class="active-speaking-dot"></span>
             ${interviewerName} is speaking... (${answerMode === 'auto' ? 'Direct Auto-Listen will start' : 'Click to Speak ready'})
           </div>
         `;
@@ -793,27 +692,27 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         <div class="glass-card" style="padding: 0.35rem 0.95rem; margin-bottom: 0.35rem; display: flex; justify-content: space-between; align-items: center; border-left: 3px solid #0ea5e9; flex-shrink: 0;">
           <div style="display: flex; align-items: center; gap: 0.55rem;">
             <span class="badge badge-cyan" style="font-size: 0.62rem; padding: 0.15rem 0.45rem;">LIVE INTERVIEW</span>
-            <span style="font-weight: 700; color: #fff; font-size: 0.8rem;">${setupConfig.role}</span>
+            <span class="active-interview-role-title">${setupConfig.role}</span>
             <span class="badge badge-purple" style="font-size: 0.62rem; padding: 0.15rem 0.45rem;">${setupConfig.level}</span>
             <span style="font-size: 0.7rem; color: var(--text-muted); font-weight: 500;">• Question ${qNum} of ${totalQ}</span>
             ${isFollowUp ? '<span class="badge badge-amber" style="font-size: 0.62rem; padding: 0.15rem 0.45rem; animation: demo-dot-blink 1.2s infinite;">Adaptive Follow-Up</span>' : ''}
           </div>
 
           <div style="display: flex; align-items: center; gap: 0.65rem;">
-            <div style="display: flex; align-items: center; gap: 0.35rem; background: rgba(0,0,0,0.3); padding: 0.2rem 0.55rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
-              <span style="font-size: 0.62rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Time</span>
+            <div class="active-interview-timer-box">
+              <span class="active-interview-timer-label">Time</span>
               <span id="active-timer-display" style="font-family: var(--font-mono); font-size: 0.82rem; font-weight: 700; color: var(--secondary);">
                 ${Math.floor(remainingSeconds / 60).toString().padStart(2, '0')}:${(remainingSeconds % 60).toString().padStart(2, '0')}
               </span>
             </div>
-            <button type="button" id="active-abort-btn" class="btn btn-secondary btn-sm" style="color: #fda4af; border-color: rgba(244,63,94,0.3); font-size: 0.72rem; padding: 0.22rem 0.6rem;">
+            <button type="button" id="active-abort-btn" class="btn btn-secondary btn-sm active-abort-btn">
               End Simulation
             </button>
           </div>
         </div>
 
         <!-- Slim Progress Bar -->
-        <div style="width: 100%; height: 3px; background: rgba(255,255,255,0.06); border-radius: 999px; overflow: hidden; margin-bottom: 0.55rem; flex-shrink: 0;">
+        <div class="active-interview-progress-track">
           <div style="width: ${progressPct}%; height: 100%; background: linear-gradient(90deg, #0284c7, #6366f1); transition: width 0.4s;"></div>
         </div>
 
@@ -821,9 +720,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; margin-bottom: 0.65rem; align-items: stretch; flex-shrink: 0;">
           
           <!-- LEFT: AI Executive Interviewer Card -->
-          <div class="glass-card" style="padding: 0.75rem 1.1rem; text-align: center; position: relative; overflow: hidden; background: radial-gradient(circle at 50% 25%, rgba(14,165,233,0.14) 0%, rgba(15,23,42,0.85) 75%), var(--bg-surface); border: 1px solid rgba(14,165,233,0.3); box-shadow: 0 10px 25px -8px rgba(0,0,0,0.5); display: flex; flex-direction: column; justify-content: space-between;">
+          <div class="glass-card active-interviewer-card">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
-              <span style="font-size: 0.7rem; font-weight: 700; color: #fff; text-transform: uppercase; letter-spacing: 0.04em;">AI Executive Interviewer</span>
+              <span class="active-card-heading">AI Executive Interviewer</span>
               <span class="badge badge-cyan avatar-live-status-badge" style="font-size: 0.68rem; padding: 0.18rem 0.5rem;">
                 🔊 Speaking Question
               </span>
@@ -844,16 +743,16 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
                 </div>
 
                 <!-- Dynamic Equalizer Sound Waves (reactive during speech) -->
-                <div style="display: flex; gap: 4.5px; align-items: center; margin-top: 8px; height: 24px;">
+                <div class="active-avatar-wave">
                   ${Array.from({ length: 9 }).map(() => `
-                    <span class="avatar-wave-bar" style="width: 4px; height: 4px; background: #334155; border-radius: 2px; transition: height 0.08s ease, background 0.2s ease;"></span>
+                    <span class="avatar-wave-bar"></span>
                   `).join('')}
                 </div>
 
                 <!-- Name & Professional Title -->
                 <div style="text-align: center; margin-top: 4px;">
-                  <div style="font-weight: 800; color: #fff; font-size: 1.05rem; letter-spacing: -0.015em;">${interviewerName}</div>
-                  <div style="font-size: 0.74rem; color: #94a3b8; font-weight: 500;">${interviewerTitle}</div>
+                  <div class="active-interviewer-name">${interviewerName}</div>
+                  <div class="active-interviewer-title">${interviewerTitle}</div>
                   <div style="margin-top: 4px;">
                     <span class="badge ${interviewer.gender === 'male' ? 'badge-cyan' : 'badge-purple'}" style="font-size: 0.65rem; padding: 0.15rem 0.5rem; letter-spacing: 0.02em;">
                       ${interviewerGenderBadge}
@@ -869,12 +768,12 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           </div>
 
           <!-- RIGHT: Candidate Live Video Stream Card -->
-          <div class="glass-card" style="padding: 0.75rem 1.1rem; position: relative; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid rgba(255,255,255,0.1);">
+          <div class="glass-card active-video-stream-card">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
-              <span style="font-size: 0.7rem; font-weight: 700; color: #fff; text-transform: uppercase; letter-spacing: 0.04em;">Candidate Live Video Stream</span>
-              <div style="display: flex; align-items: center; gap: 0.35rem;">
-                <span style="width: 6px; height: 6px; border-radius: 50%; background: #10b981; animation: demo-dot-blink 1.8s infinite;"></span>
-                <span style="font-size: 0.65rem; color: #34d399; font-weight: 600;">ACTIVE</span>
+              <span class="active-card-heading">Candidate Live Video Stream</span>
+              <div class="active-stream-status-pill">
+                <span class="active-stream-status-dot"></span>
+                <span class="active-stream-status-text">ACTIVE</span>
               </div>
             </div>
 
@@ -919,17 +818,17 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.55rem; flex-wrap: wrap; gap: 0.5rem; flex-shrink: 0;">
             <div style="display: flex; align-items: center; gap: 0.45rem;">
-              <span style="width: 26px; height: 26px; border-radius: 50%; background: linear-gradient(135deg, #0284c7, #6366f1); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.8rem; color: #fff;">
+              <span class="active-qnum-circle">
                 ${qNum}
               </span>
               <span class="badge badge-cyan" style="font-size: 0.68rem;">${setupConfig.category}</span>
               <span class="badge badge-purple" style="font-size: 0.68rem;">${setupConfig.level}</span>
-              <span class="badge" style="background: rgba(255,255,255,0.06); font-size: 0.68rem;">Question ${qNum} of ${totalQ}</span>
+              <span class="badge active-question-count-badge" style="font-size: 0.68rem;">Question ${qNum} of ${totalQ}</span>
             </div>
 
             <!-- Hybrid Answering Mode Control (Live On-the-Fly Toggle) -->
-            <div style="display: flex; align-items: center; gap: 0.55rem; background: rgba(15,23,42,0.65); border: 1.5px solid rgba(56,189,248,0.25); padding: 0.25rem 0.65rem; border-radius: 9999px; box-shadow: 0 2px 10px rgba(0,0,0,0.3);">
-              <span style="font-size: 0.72rem; font-weight: 800; color: #bae6fd; text-transform: uppercase; letter-spacing: 0.04em;">Flow:</span>
+            <div class="active-flow-pill">
+              <span class="active-flow-label">Flow:</span>
               <div style="display: flex; gap: 0.35rem;" id="active-mode-toggle-group">
                 <button 
                   type="button" 
@@ -953,7 +852,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
             </div>
           </div>
 
-          <h2 style="font-size: 1.22rem; font-weight: 700; color: #fff; line-height: 1.35; margin-bottom: 0.65rem; flex-shrink: 0;">
+          <h2 class="active-question-title">
             "${qText}"
           </h2>
 
@@ -961,18 +860,18 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.95rem; align-items: stretch; flex: 1 1 auto; min-height: 0; margin-bottom: 0.55rem;">
             
             <!-- Real-time Speech-to-text Transcription -->
-            <div style="border: 1px solid var(--border-subtle); background: rgba(0,0,0,0.3); border-radius: var(--radius-sm); padding: 0.75rem 0.9rem; display: flex; flex-direction: column; justify-content: space-between; height: 100%; min-height: 0; overflow-y: auto;">
+            <div class="active-transcription-panel">
               <div>
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
                   <div style="display: flex; align-items: center; gap: 0.4rem;">
-                    <span style="font-size: 0.68rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">🎙️ Spoken Transcription</span>
+                    <span class="active-panel-kicker">🎙️ Spoken Transcription</span>
                     <span id="active-mic-status-pill" class="badge ${interviewState === 'RECORDING' ? 'badge-emerald' : 'badge-purple'}" style="font-size: 0.6rem;">
                       ${interviewState === 'RECORDING' ? (answerMode === 'auto' ? '● Auto-Listening' : '● Mic Active') : '○ Standby'}
                     </span>
                   </div>
-                  <span id="active-filler-count" class="badge" style="background: rgba(244,63,94,0.1); color: #fda4af; font-size: 0.62rem;">0 fillers</span>
+                  <span id="active-filler-count" class="badge active-filler-badge" style="font-size: 0.62rem;">0 fillers</span>
                 </div>
-                <div id="active-transcript-box" style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.45; font-style: italic;">
+                <div id="active-transcript-box" class="active-transcript-content ${liveTranscript ? 'is-live-transcript' : 'is-standby'}">
                   ${liveTranscript || 'Microphone will capture speech here when you begin speaking...'}
                 </div>
               </div>
@@ -981,7 +880,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
             <!-- Manual / Text Buffer Override -->
             <div style="display: flex; flex-direction: column; height: 100%; min-height: 0;">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
-                <label class="input-label" style="font-size: 0.68rem; margin: 0; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">✍️ Or Type Your Answer:</label>
+                <label class="input-label active-panel-kicker" style="margin: 0;">✍️ Or Type Your Answer:</label>
                 <button type="button" id="inject-evidence-sample-btn" style="background: none; border: none; color: var(--secondary); font-size: 0.68rem; cursor: pointer; text-decoration: underline; padding: 0;">
                   + STAR Example
                 </button>
@@ -992,7 +891,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           </div>
 
           <!-- Dynamic Action Controls -->
-          <div id="active-actions-container" style="display: flex; gap: 0.8rem; justify-content: flex-end; align-items: center; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 0.55rem; flex-shrink: 0;">
+          <div id="active-actions-container" class="active-actions-bar">
             <!-- Populated dynamically by updateUIState() -->
           </div>
 
