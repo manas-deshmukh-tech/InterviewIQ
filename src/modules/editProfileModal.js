@@ -1,4 +1,5 @@
 import { authState } from './auth.js';
+import { INTERVIEW_ROLES } from '../data/questionBank.js';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -14,6 +15,45 @@ const AVATAR_BG_COLORS = ['0284c7', '4f46e5', '7c3aed', '0891b2', '059669', '256
 export const MAX_AVATAR_FILE_BYTES = 2 * 1024 * 1024;
 export const ALLOWED_AVATAR_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 const ALLOWED_AVATAR_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
+
+export const OTHER_CAREER_TRACK_VALUE = '__other__';
+export const MAX_CAREER_TRACK_LENGTH = 100;
+export const CAREER_TRACK_OPTIONS = INTERVIEW_ROLES
+  .filter((role) => role.id !== 'custom_role')
+  .map((role) => role.title);
+
+export function resolveCareerTrackSelection(savedTrack) {
+  const trimmed = String(savedTrack || '').trim();
+  if (!trimmed) {
+    return { selectedOption: '', customTrack: '', isCustom: false };
+  }
+  if (CAREER_TRACK_OPTIONS.includes(trimmed)) {
+    return { selectedOption: trimmed, customTrack: '', isCustom: false };
+  }
+  return { selectedOption: OTHER_CAREER_TRACK_VALUE, customTrack: trimmed, isCustom: true };
+}
+
+export function resolveCareerTrackSubmitValue(selectedOption, customInputValue) {
+  const optionVal = String(selectedOption || '').trim();
+  if (optionVal === OTHER_CAREER_TRACK_VALUE) {
+    const customVal = String(customInputValue || '').trim();
+    if (!customVal) {
+      return { valid: false, value: null, error: 'Please enter your target career track.' };
+    }
+    if (customVal.length > MAX_CAREER_TRACK_LENGTH) {
+      return { valid: false, value: null, error: `Target career track must be ${MAX_CAREER_TRACK_LENGTH} characters or fewer.` };
+    }
+    return { valid: true, value: customVal, error: null };
+  }
+
+  if (!optionVal) {
+    return { valid: true, value: null, error: null };
+  }
+  if (optionVal.length > MAX_CAREER_TRACK_LENGTH) {
+    return { valid: false, value: null, error: `Target career track must be ${MAX_CAREER_TRACK_LENGTH} characters or fewer.` };
+  }
+  return { valid: true, value: optionVal, error: null };
+}
 
 export function validateAvatarFile(file) {
   if (!file) return { valid: false, error: 'No image file selected.' };
@@ -152,7 +192,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
               <div class="value" style="font-size: 0.9rem; word-break: break-all;">${currentUser.email}</div>
             </div>
             <div class="profile-info-item">
-              <div class="label">Target Engineering Track</div>
+              <div class="label">Target Career Track</div>
               <div class="value">${currentUser.targetRole ? escapeHtml(currentUser.targetRole) : 'Not set'}</div>
             </div>
             <div class="profile-info-item">
@@ -165,6 +205,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
     }
 
     const isUploadedPhoto = typeof selectedAvatar === 'string' && selectedAvatar.startsWith('data:image/');
+    const trackState = resolveCareerTrackSelection(currentUser.targetRole);
 
     if (currentTab === 'edit') {
       return `
@@ -212,8 +253,26 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
           </div>
 
           <div class="input-group">
-            <label class="input-label" for="edit-profile-target-role">Target Engineering Track</label>
-            <input type="text" id="edit-profile-target-role" class="input-text" value="${escapeHtml(currentUser.targetRole || '')}" placeholder="e.g. Full Stack Engineer, ML Engineer" />
+            <label class="input-label" for="edit-profile-target-role">Target Career Track</label>
+            <select id="edit-profile-target-role" class="input-select">
+              <option value="" ${!trackState.selectedOption ? 'selected' : ''}>Select your target career track</option>
+              ${CAREER_TRACK_OPTIONS.map((track) => `
+                <option value="${escapeHtml(track)}" ${trackState.selectedOption === track ? 'selected' : ''}>${escapeHtml(track)}</option>
+              `).join('')}
+              <option value="${OTHER_CAREER_TRACK_VALUE}" ${trackState.selectedOption === OTHER_CAREER_TRACK_VALUE ? 'selected' : ''}>Other</option>
+            </select>
+          </div>
+
+          <div class="input-group" id="custom-target-role-group" style="display: ${trackState.isCustom ? 'flex' : 'none'};" aria-hidden="${trackState.isCustom ? 'false' : 'true'}">
+            <label class="input-label" for="edit-profile-target-role-custom">Enter your target career track</label>
+            <input
+              type="text"
+              id="edit-profile-target-role-custom"
+              class="input-text"
+              value="${escapeHtml(trackState.customTrack)}"
+              placeholder="e.g. Cloud Solutions Architect"
+              maxlength="${MAX_CAREER_TRACK_LENGTH}"
+            />
           </div>
 
           <div class="input-group">
@@ -396,6 +455,21 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
       const confirmGenerateBtn = root.querySelector('#btn-confirm-generate-avatar');
       const cancelGenerateBtn = root.querySelector('#btn-cancel-generate-avatar');
       const cancelBtn = root.querySelector('#btn-cancel-edit-profile');
+      const targetRoleSelect = root.querySelector('#edit-profile-target-role');
+      const customTargetRoleGroup = root.querySelector('#custom-target-role-group');
+      const customTargetRoleInput = root.querySelector('#edit-profile-target-role-custom');
+
+      if (targetRoleSelect && customTargetRoleGroup) {
+        targetRoleSelect.addEventListener('change', () => {
+          const isOther = targetRoleSelect.value === OTHER_CAREER_TRACK_VALUE;
+          customTargetRoleGroup.style.display = isOther ? 'flex' : 'none';
+          customTargetRoleGroup.hidden = !isOther;
+          customTargetRoleGroup.setAttribute('aria-hidden', isOther ? 'false' : 'true');
+          if (isOther && customTargetRoleInput && typeof customTargetRoleInput.focus === 'function') {
+            customTargetRoleInput.focus();
+          }
+        });
+      }
 
       if (cancelBtn) {
         cancelBtn.addEventListener('click', () => {
@@ -536,13 +610,25 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
           const newName = root.querySelector('#edit-profile-name').value.trim();
-          const newTargetRole = root.querySelector('#edit-profile-target-role').value.trim() || null;
+          const selectedTrackOption = root.querySelector('#edit-profile-target-role')?.value ?? '';
+          const customTrackValue = root.querySelector('#edit-profile-target-role-custom')?.value ?? '';
+          const trackResolution = resolveCareerTrackSubmitValue(selectedTrackOption, customTrackValue);
           const newLevel = root.querySelector('#edit-profile-level').value.trim() || null;
 
           if (!newName) {
             showAlert('Full Name is required.');
             return;
           }
+
+          if (!trackResolution.valid) {
+            showAlert(trackResolution.error);
+            const customInput = root.querySelector('#edit-profile-target-role-custom');
+            if (customInput && typeof customInput.focus === 'function') {
+              customInput.focus();
+            }
+            return;
+          }
+          const newTargetRole = trackResolution.value;
 
           try {
             const updated = await authState.updateUser(currentUser.id, {

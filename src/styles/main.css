@@ -469,6 +469,21 @@ body {
   color: #64748b;
 }
 
+.input-select {
+  width: 100%;
+  cursor: pointer;
+}
+
+.input-select option {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+[data-theme="light"] .input-select option {
+  background: #ffffff;
+  color: #0f172a;
+}
+
 /* Layout Container */
 .container {
   max-width: 1280px;
