@@ -4,6 +4,47 @@ import { groupInterviewSessions, getSessionScore } from './interviewGrouping.js'
 import { renderStudentDashboard } from './dashboardAnalytics.js';
 import { renderMyPreparation } from './preparation.js';
 
+export const STORAGE_SIDEBAR_COLLAPSED = 'ai_interview_sidebar_collapsed_v1';
+
+/**
+ * Safely read the persisted sidebar collapse state from storage.
+ * Falls back to expanded (false) for missing, invalid, or unavailable storage.
+ */
+export function readSidebarCollapsedPref(storage = globalThis?.localStorage) {
+  try {
+    if (!storage || typeof storage.getItem !== 'function') return false;
+    return storage.getItem(STORAGE_SIDEBAR_COLLAPSED) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Safely persist the sidebar collapse state without storing any sensitive info.
+ */
+export function writeSidebarCollapsedPref(collapsed, storage = globalThis?.localStorage) {
+  try {
+    if (!storage || typeof storage.setItem !== 'function') return false;
+    storage.setItem(STORAGE_SIDEBAR_COLLAPSED, collapsed ? 'true' : 'false');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setElementCollapsedClass(el, collapsed) {
+  if (!el) return;
+  if (el.classList && typeof el.classList.toggle === 'function') {
+    el.classList.toggle('is-collapsed', Boolean(collapsed));
+    return;
+  }
+  const tokens = String(el.className || '')
+    .split(/\s+/)
+    .filter((token) => token && token !== 'is-collapsed');
+  if (collapsed) tokens.push('is-collapsed');
+  el.className = tokens.join(' ');
+}
+
 /**
  * InterviewIQ Authenticated App Shell Layout
  * Sidebar on the left:
@@ -11,6 +52,7 @@ import { renderMyPreparation } from './preparation.js';
  * - Start Interview
  * - My Interviews
  * - Practice & Learn
+ * - My Preparation
  * - My Progress
  *
  * Top right of the page:
@@ -35,6 +77,7 @@ export function renderAppLayout(container, {
   let currentActiveTab = activeTab;
   let setupOverrideConfig = initialSetupConfig;
   let activePracticeModuleIdx = null;
+  let isSidebarCollapsed = readSidebarCollapsedPref();
 
   function getPageTitle(tab) {
     switch (tab) {
@@ -61,102 +104,127 @@ export function renderAppLayout(container, {
       ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>`
       : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>`;
 
+    const collapseLabel = isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
     container.innerHTML = `
       <div class="app-sidebar-layout">
 
         <!-- ========================================================
              LEFT SIDEBAR FOR INTERVIEWIQ (NO NUMBERING)
              ======================================================== -->
-        <aside class="app-sidebar">
+        <aside class="app-sidebar ${isSidebarCollapsed ? 'is-collapsed' : ''}" id="app-sidebar" aria-label="Primary Sidebar">
           
-          <!-- Top: Brand Header -->
-          <div>
-            <a href="#" class="app-sidebar-brand" id="sidebar-brand-btn" aria-label="InterviewIQ Dashboard">
-              <img
-                src="/interviewiq-sidebar-logo-dark.png"
-                alt="InterviewIQ"
-                width="1024"
-                height="341"
-                class="app-sidebar-brand-logo app-sidebar-brand-logo-dark"
-              />
-              <img
-                src="/interviewiq-sidebar-logo.png"
-                alt="InterviewIQ"
-                width="1024"
-                height="341"
-                class="app-sidebar-brand-logo app-sidebar-brand-logo-light"
-              />
-            </a>
+          <!-- Top: Brand Header & Collapse Control -->
+          <div class="app-sidebar-top">
+            <div class="app-sidebar-header">
+              <a href="#" class="app-sidebar-brand" id="sidebar-brand-btn" aria-label="InterviewIQ Dashboard" title="InterviewIQ Dashboard">
+                <img
+                  src="/interviewiq-sidebar-logo-dark.png"
+                  alt="InterviewIQ"
+                  width="1024"
+                  height="341"
+                  class="app-sidebar-brand-logo app-sidebar-brand-logo-dark"
+                />
+                <img
+                  src="/interviewiq-sidebar-logo.png"
+                  alt="InterviewIQ"
+                  width="1024"
+                  height="341"
+                  class="app-sidebar-brand-logo app-sidebar-brand-logo-light"
+                />
+                <span class="app-sidebar-brand-compact" aria-hidden="true">IQ</span>
+              </a>
+              <button
+                type="button"
+                class="app-sidebar-collapse-btn"
+                id="sidebar-collapse-btn"
+                aria-expanded="${isSidebarCollapsed ? 'false' : 'true'}"
+                aria-controls="app-sidebar-nav"
+                aria-label="${collapseLabel}"
+                title="${collapseLabel}"
+              >
+                <svg class="app-sidebar-collapse-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                  <line x1="9" y1="3" x2="9" y2="21"></line>
+                  <polyline points="16 15 13 12 16 9"></polyline>
+                </svg>
+              </button>
+            </div>
 
             <!-- Navigation Menu (Clean Icons + Names, No Numbering) -->
-            <nav class="app-sidebar-nav">
+            <nav class="app-sidebar-nav" id="app-sidebar-nav" aria-label="Student Navigation">
               
               <!-- Dashboard -->
-              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'dashboard' ? 'active' : ''}" data-tab="dashboard">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;">
+              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'dashboard' ? 'active' : ''}" data-tab="dashboard" aria-label="Dashboard" ${currentActiveTab === 'dashboard' ? 'aria-current="page"' : ''} data-tooltip="Dashboard">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;" aria-hidden="true">
                   <rect x="3" y="3" width="7" height="9"></rect>
                   <rect x="14" y="3" width="7" height="5"></rect>
                   <rect x="14" y="12" width="7" height="9"></rect>
                   <rect x="3" y="16" width="7" height="5"></rect>
                 </svg>
-                <span>Dashboard</span>
+                <span class="app-sidebar-nav-label">Dashboard</span>
+                <span class="app-sidebar-nav-tooltip" role="tooltip">Dashboard</span>
               </button>
 
               <!-- Start Interview -->
-              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'start_interview' ? 'active' : ''}" data-tab="start_interview">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="flex-shrink: 0;">
+              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'start_interview' ? 'active' : ''}" data-tab="start_interview" aria-label="Start Interview" ${currentActiveTab === 'start_interview' ? 'aria-current="page"' : ''} data-tooltip="Start Interview">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="flex-shrink: 0;" aria-hidden="true">
                   <polygon points="5 3 19 12 5 21 5 3"></polygon>
                 </svg>
-                <span>Start Interview</span>
-                <span class="badge badge-emerald" style="margin-left: auto; font-size: 0.65rem; padding: 0.15rem 0.45rem;">Live</span>
+                <span class="app-sidebar-nav-label">Start Interview</span>
+                <span class="badge badge-emerald app-sidebar-nav-badge" style="margin-left: auto; font-size: 0.65rem; padding: 0.15rem 0.45rem;">Live</span>
+                <span class="app-sidebar-nav-tooltip" role="tooltip">Start Interview</span>
               </button>
 
               <!-- My Interviews -->
-              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'my_interviews' ? 'active' : ''}" data-tab="my_interviews">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;">
+              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'my_interviews' ? 'active' : ''}" data-tab="my_interviews" aria-label="My Interviews" ${currentActiveTab === 'my_interviews' ? 'aria-current="page"' : ''} data-tooltip="My Interviews">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;" aria-hidden="true">
                   <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
                 </svg>
-                <span>My Interviews</span>
+                <span class="app-sidebar-nav-label">My Interviews</span>
+                <span class="app-sidebar-nav-tooltip" role="tooltip">My Interviews</span>
               </button>
 
               <!-- Practice & Learn -->
-              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'practice_learn' ? 'active' : ''}" data-tab="practice_learn">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;">
+              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'practice_learn' ? 'active' : ''}" data-tab="practice_learn" aria-label="Practice & Learn" ${currentActiveTab === 'practice_learn' ? 'aria-current="page"' : ''} data-tooltip="Practice & Learn">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;" aria-hidden="true">
                   <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
                   <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
                 </svg>
-                <span>Practice &amp; Learn</span>
+                <span class="app-sidebar-nav-label">Practice &amp; Learn</span>
+                <span class="app-sidebar-nav-tooltip" role="tooltip">Practice &amp; Learn</span>
               </button>
 
               <!-- My Preparation -->
-              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'my_preparation' ? 'active' : ''}" data-tab="my_preparation">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;">
+              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'my_preparation' ? 'active' : ''}" data-tab="my_preparation" aria-label="My Preparation" ${currentActiveTab === 'my_preparation' ? 'aria-current="page"' : ''} data-tooltip="My Preparation">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;" aria-hidden="true">
                   <path d="M9 11l3 3L22 4"></path>
                   <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
                 </svg>
-                <span>My Preparation</span>
+                <span class="app-sidebar-nav-label">My Preparation</span>
+                <span class="app-sidebar-nav-tooltip" role="tooltip">My Preparation</span>
               </button>
 
               <!-- My Progress -->
-              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'my_progress' ? 'active' : ''}" data-tab="my_progress">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;">
+              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'my_progress' ? 'active' : ''}" data-tab="my_progress" aria-label="My Progress" ${currentActiveTab === 'my_progress' ? 'aria-current="page"' : ''} data-tooltip="My Progress">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;" aria-hidden="true">
                   <line x1="18" y1="20" x2="18" y2="10"></line>
                   <line x1="12" y1="20" x2="12" y2="4"></line>
                   <line x1="6" y1="20" x2="6" y2="14"></line>
                 </svg>
-                <span>My Progress</span>
+                <span class="app-sidebar-nav-label">My Progress</span>
+                <span class="app-sidebar-nav-tooltip" role="tooltip">My Progress</span>
               </button>
 
             </nav>
           </div>
 
           <!-- Bottom: Clean Status Footer -->
-          <div class="app-sidebar-footer" style="padding-top: 0.85rem; border-top: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; font-size: 0.76rem; color: var(--text-muted);">
-            <span style="display: flex; align-items: center; gap: 0.4rem;">
-              <span style="width: 7px; height: 7px; border-radius: 50%; background: #10b981;"></span>
-              InterviewIQ Platform
+          <div class="app-sidebar-footer" title="InterviewIQ Platform — Verified">
+            <span class="app-sidebar-footer-brand">
+              <span class="app-sidebar-status-dot" aria-hidden="true"></span>
+              <span class="app-sidebar-footer-text">InterviewIQ Platform</span>
             </span>
-            <span class="badge" style="background: rgba(255,255,255,0.06); font-size: 0.68rem; color: var(--text-secondary);">Verified</span>
+            <span class="badge app-sidebar-footer-badge">Verified</span>
           </div>
 
         </aside>
@@ -703,7 +771,33 @@ export function renderAppLayout(container, {
     render();
   }
 
+  function syncSidebarDomState() {
+    const sidebarEl = container.querySelector('#app-sidebar') || container.querySelector('.app-sidebar');
+    const collapseBtn = container.querySelector('#sidebar-collapse-btn');
+    setElementCollapsedClass(sidebarEl, isSidebarCollapsed);
+    if (collapseBtn) {
+      const nextLabel = isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
+      collapseBtn.setAttribute('aria-expanded', isSidebarCollapsed ? 'false' : 'true');
+      collapseBtn.setAttribute('aria-label', nextLabel);
+      collapseBtn.setAttribute('title', nextLabel);
+    }
+  }
+
+  function toggleSidebarCollapsed() {
+    isSidebarCollapsed = !isSidebarCollapsed;
+    writeSidebarCollapsedPref(isSidebarCollapsed);
+    syncSidebarDomState();
+  }
+
   function bindSidebarEvents() {
+    // Collapse / Expand toggle (updates in-place without resetting active view state)
+    const collapseBtn = container.querySelector('#sidebar-collapse-btn');
+    if (collapseBtn) {
+      collapseBtn.addEventListener('click', () => {
+        toggleSidebarCollapsed();
+      });
+    }
+
     // Navigation item click
     container.querySelectorAll('.app-sidebar-nav-item').forEach(btn => {
       btn.addEventListener('click', () => {
