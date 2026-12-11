@@ -20,7 +20,26 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
   let customQuestionList = [];
   let selectedRoleId = 'software_developer';
   let customRoleTitle = '';
-  let selectedLevel = safeUser.level || 'Mid Level';
+  function normalizeSetupLevel(rawLevel) {
+    const raw = String(rawLevel || '').trim();
+    if (!raw) return 'Mid Level';
+    const lower = raw.toLowerCase();
+    if (lower.includes('fresher') || lower.includes('entry') || lower.includes('junior') || lower.includes('intern')) {
+      return 'Fresher / Entry';
+    }
+    if (lower.includes('staff') || lower.includes('principal') || lower.includes('architect')) {
+      return 'Staff / Architect';
+    }
+    if (lower.includes('senior') || lower.includes('lead')) {
+      return 'Senior';
+    }
+    if (lower.includes('mid') || lower.includes('intermediate')) {
+      return 'Mid Level';
+    }
+    return raw;
+  }
+
+  let selectedLevel = normalizeSetupLevel(safeUser.level);
   let selectedMode = 'practice';
   let selectedPersona = 'vikram';
   let questionSource = 'builtin'; // 'builtin' | 'resume' | 'custom'
@@ -33,23 +52,6 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
 
   const parentAttemptId = initialConfig?.parentAttemptId || initialConfig?.parent_attempt_id || null;
   const initialAttemptNumber = initialConfig?.attemptNumber || initialConfig?.attempt_number || null;
-
-  if (initialConfig) {
-    if (initialConfig.roleId) selectedRoleId = initialConfig.roleId;
-    else if (initialConfig.role) {
-      const matched = INTERVIEW_ROLES.find(r => r.title.toLowerCase() === initialConfig.role.toLowerCase() || r.id.toLowerCase() === initialConfig.role.toLowerCase());
-      if (matched) selectedRoleId = matched.id;
-      else customRoleTitle = initialConfig.role;
-    }
-    if (initialConfig.customRoleTitle) customRoleTitle = initialConfig.customRoleTitle;
-    if (initialConfig.level) selectedLevel = initialConfig.level;
-    if (initialConfig.mode) selectedMode = initialConfig.mode;
-    if (initialConfig.timerMinutes || initialConfig.durationMinutes) {
-      timerMinutes = Number(initialConfig.timerMinutes || initialConfig.durationMinutes);
-    }
-    if (initialConfig.projectName) assignedProject = initialConfig.projectName;
-    if (initialConfig.persona) selectedPersona = initialConfig.persona;
-  }
 
   const ROLE_CATEGORIES = [
     { 
@@ -81,6 +83,37 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
       roleIds: ['hr_interview', 'general_fresher', 'custom_role'] 
     }
   ];
+
+  if (initialConfig) {
+    if (initialConfig.roleId) selectedRoleId = initialConfig.roleId;
+    else if (initialConfig.role) {
+      const matched = INTERVIEW_ROLES.find(
+        r => r.title.toLowerCase() === initialConfig.role.toLowerCase() || r.id.toLowerCase() === initialConfig.role.toLowerCase()
+      );
+      if (matched) {
+        selectedRoleId = matched.id;
+      } else {
+        selectedRoleId = 'custom_role';
+        customRoleTitle = initialConfig.role;
+      }
+    }
+    if (initialConfig.customRoleTitle) {
+      selectedRoleId = 'custom_role';
+      customRoleTitle = initialConfig.customRoleTitle;
+    }
+    if (initialConfig.level) selectedLevel = normalizeSetupLevel(initialConfig.level);
+    if (initialConfig.mode) selectedMode = initialConfig.mode;
+    if (initialConfig.timerMinutes || initialConfig.durationMinutes) {
+      timerMinutes = Number(initialConfig.timerMinutes || initialConfig.durationMinutes);
+    }
+    if (initialConfig.projectName) assignedProject = initialConfig.projectName;
+    if (initialConfig.persona) selectedPersona = initialConfig.persona;
+  }
+
+  const matchedFilterCat = ROLE_CATEGORIES.find(c => c.roleIds.includes(selectedRoleId));
+  if (matchedFilterCat) {
+    activeRoleFilter = matchedFilterCat.id;
+  }
 
   const SENIORITY_LEVELS = [
     {
@@ -450,7 +483,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
                   type="text" 
                   id="custom-role-input-box" 
                   class="input-text" 
-                  value="${customRoleTitle}" 
+                  value="${escapeHtml(customRoleTitle)}"
                   placeholder="e.g. Cloud DevOps Architect, Mobile iOS Lead, Product Marketing Manager..." 
                   style="font-size: 0.95rem; font-weight: 600; padding: 0.75rem 1rem;" 
                   autofocus
@@ -515,7 +548,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             <span style="font-size: 1.8rem;">${selectedRole.icon}</span>
             <div>
               <div style="font-size: 0.74rem; text-transform: uppercase; font-weight: 700; color: var(--secondary);">Selected Target Role</div>
-              <div style="font-size: 1.15rem; font-weight: 800; color: #ffffff;">${effectiveRoleName}</div>
+              <div style="font-size: 1.15rem; font-weight: 800; color: #ffffff;">${escapeHtml(effectiveRoleName)}</div>
             </div>
           </div>
 
@@ -545,7 +578,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             <span style="font-size: 1.8rem;">${selectedRole.icon}</span>
             <div>
               <div style="font-size: 0.72rem; text-transform: uppercase; font-weight: 700; color: var(--secondary);">Target Role For This Round</div>
-              <div style="font-size: 1.2rem; font-weight: 800; color: #fff;">${effectiveRoleName}</div>
+              <div style="font-size: 1.2rem; font-weight: 800; color: #fff;">${escapeHtml(effectiveRoleName)}</div>
             </div>
           </div>
 
@@ -763,7 +796,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: var(--secondary); margin-bottom: 0.35rem;">Target Role</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">${selectedRole.icon}</span>
-                <strong style="color: #fff; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${effectiveRoleName}</strong>
+                <strong style="color: #fff; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(effectiveRoleName)}</strong>
               </div>
             </div>
 
@@ -771,7 +804,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: var(--primary-light); margin-bottom: 0.35rem;">Seniority Level</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">🎖️</span>
-                <strong style="color: #fff; font-size: 0.92rem;">${selectedLevel}</strong>
+                <strong style="color: #fff; font-size: 0.92rem;">${escapeHtml(selectedLevel)}</strong>
               </div>
             </div>
 

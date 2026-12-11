@@ -52,6 +52,13 @@ def run_migration():
     users_source = [dict(r) for r in sqlite_cursor.execute("SELECT * FROM users").fetchall()]
     sessions_source = [dict(r) for r in sqlite_cursor.execute("SELECT * FROM interview_sessions").fetchall()]
     questions_source = [dict(r) for r in sqlite_cursor.execute("SELECT * FROM custom_questions").fetchall()]
+    has_prep_table = sqlite_cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='preparation_progress'"
+    ).fetchone()
+    prep_source = (
+        [dict(r) for r in sqlite_cursor.execute("SELECT * FROM preparation_progress").fetchall()]
+        if has_prep_table else []
+    )
 
     print(f"[SOURCE CHECK] SQLite database loaded from {SQLITE_PATH}")
     print(f"  - Users to migrate:              {len(users_source)}")
@@ -166,6 +173,25 @@ def run_migration():
                 INDEX idx_questions_category_role (category, role)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_progress (
+                id VARCHAR(128) NOT NULL,
+                user_id VARCHAR(64) NOT NULL,
+                topic_id VARCHAR(100) NOT NULL,
+                status VARCHAR(24) NOT NULL DEFAULT 'not_started',
+                track_snapshot VARCHAR(100) NULL,
+                level_snapshot VARCHAR(50) NULL,
+                updated_at VARCHAR(35) NOT NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_prep_user_topic (user_id, topic_id),
+                INDEX idx_prep_user (user_id),
+                CONSTRAINT fk_prep_user FOREIGN KEY (user_id)
+                    REFERENCES users (id)
+                    ON DELETE CASCADE
+                    ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
         mysql_conn.commit()
         print("[SCHEMA] MySQL tables verified.")
 
@@ -251,6 +277,26 @@ def run_migration():
             ))
         mysql_conn.commit()
         print(f"[MIGRATION] Successfully transferred {len(questions_source)} custom questions.")
+
+    # 6b. Migrate Preparation Progress (if present in SQLite)
+    if prep_source:
+        with mysql_conn.cursor() as cur:
+            print("\n[MIGRATION] Migrating Preparation Progress...")
+            for p in prep_source:
+                cur.execute("""
+                    INSERT INTO preparation_progress (id, user_id, topic_id, status, track_snapshot, level_snapshot, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                        status = VALUES(status),
+                        track_snapshot = VALUES(track_snapshot),
+                        level_snapshot = VALUES(level_snapshot),
+                        updated_at = VALUES(updated_at)
+                """, (
+                    p["id"], p["user_id"], p["topic_id"], p["status"],
+                    p.get("track_snapshot"), p.get("level_snapshot"), p["updated_at"]
+                ))
+            mysql_conn.commit()
+            print(f"[MIGRATION] Successfully transferred {len(prep_source)} preparation progress rows.")
 
     # 7. Post-Migration Verification Suite
     print("\n" + "=" * 70)

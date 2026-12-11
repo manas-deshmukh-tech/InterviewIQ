@@ -1,5 +1,6 @@
 import { fetchDashboardAnalytics } from './dashboardData.js';
 import { interviewStore, authState, API_BASE } from './auth.js';
+import { fetchPreparationSummary } from './preparation.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -194,7 +195,7 @@ export function renderErrorState(message) {
   `;
 }
 
-export function renderDashboardMarkup(analytics, activeRange = 'all') {
+export function renderDashboardMarkup(analytics, activeRange = 'all', preparationSummary = null) {
   const user = analytics?.user || {};
   const userName = (user.name || (user.email ? user.email.split('@')[0] : '') || 'Candidate').trim();
   const summary = analytics?.summary || {};
@@ -272,6 +273,39 @@ export function renderDashboardMarkup(analytics, activeRange = 'all') {
     </section>
   `;
 
+  // Concise Preparation Roadmap Summary (strictly separate from interview performance scores)
+  const prepMetrics = preparationSummary?.metrics;
+  const prepNext = preparationSummary?.recommendedNext;
+  const prepSummarySection = preparationSummary ? `
+    <section class="glass-card dash-panel dash-prep-panel" id="dash-preparation-summary-card" aria-label="Preparation Roadmap Summary">
+      <div class="dash-panel-header" style="margin-bottom: 0.75rem;">
+        <div>
+          <h3 class="dash-panel-title">Preparation Roadmap</h3>
+          <p class="dash-panel-sub">
+            ${preparationSummary.isTrackSet
+              ? `${escapeHtml(preparationSummary.targetTrack)}${preparationSummary.isLevelSet ? ` • ${escapeHtml(preparationSummary.experienceLevel)}` : ''}`
+              : 'Set your target career track to tailor roadmap topics'}
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="dash-open-preparation-btn">
+          Open My Preparation →
+        </button>
+      </div>
+      <div class="dash-prep-summary-row">
+        <div class="dash-prep-metric">
+          <span class="dash-prep-pct">${prepMetrics?.completionPct ?? 0}%</span>
+          <span class="dash-prep-meta">${prepMetrics?.completedCount ?? 0} of ${prepMetrics?.totalTopics ?? 0} topics completed</span>
+        </div>
+        <div class="dash-prep-next">
+          <span class="dash-prep-next-lbl">Recommended Next Topic</span>
+          <strong class="dash-prep-next-val">
+            ${prepNext ? escapeHtml(prepNext.title) : (prepMetrics?.allCompleted ? 'All active roadmap topics completed' : 'Open My Preparation to begin')}
+          </strong>
+        </div>
+      </div>
+    </section>
+  ` : '';
+
   // Brand-new candidate empty state (Phase 6)
   if (state === 'empty' && !hasFilteredEmpty) {
     return `
@@ -310,6 +344,7 @@ export function renderDashboardMarkup(analytics, activeRange = 'all') {
             </button>
           </div>
         </section>
+        ${prepSummarySection}
       </div>
     `;
   }
@@ -801,6 +836,7 @@ export function renderDashboardMarkup(analytics, activeRange = 'all') {
       ${recentSection}
       ${nextStepsSection}
       ${progressSection}
+      ${prepSummarySection}
     </div>
   `;
 }
@@ -863,6 +899,13 @@ export function renderStudentDashboard(container, {
     if (viewAllBtn) {
       viewAllBtn.addEventListener('click', () => {
         if (onNavigateTab) onNavigateTab('my_interviews');
+      });
+    }
+
+    const openPrepBtn = container.querySelector('#dash-open-preparation-btn');
+    if (openPrepBtn) {
+      openPrepBtn.addEventListener('click', () => {
+        if (onNavigateTab) onNavigateTab('my_preparation');
       });
     }
 
@@ -940,13 +983,16 @@ export function renderStudentDashboard(container, {
       if (typeof interviewStore.waitForPendingSaves === 'function') {
         await interviewStore.waitForPendingSaves();
       }
-      const result = await fetchDashboardAnalytics({
-        user,
-        dateRange: activeRange,
-        forceRefresh,
-        apiBase: API_BASE,
-        localInterviews: interviewStore.getUserInterviews(user.id)
-      });
+      const [result, prepSummary] = await Promise.all([
+        fetchDashboardAnalytics({
+          user,
+          dateRange: activeRange,
+          forceRefresh,
+          apiBase: API_BASE,
+          localInterviews: interviewStore.getUserInterviews(user.id)
+        }),
+        fetchPreparationSummary({ apiBase: API_BASE }).catch(() => null)
+      ]);
 
       // Prevent stale render if user navigated away or switched accounts mid-request
       const latestAuthUser = authState.getCurrentUser();
@@ -954,7 +1000,7 @@ export function renderStudentDashboard(container, {
       if (latestAuthUser && String(latestAuthUser.id) !== String(user.id)) return;
       if (!container.isConnected) return;
 
-      container.innerHTML = renderDashboardMarkup(result.data, activeRange);
+      container.innerHTML = renderDashboardMarkup(result.data, activeRange, prepSummary);
       bindCommonNavigationHandlers(result.data);
     } catch (err) {
       if (seq !== activeFetchSeq || !container.isConnected) return;
