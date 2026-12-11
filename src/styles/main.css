@@ -2488,6 +2488,164 @@ body.logged-in-app #app.container {
   color: #0f172a !important;
 }
 
+/* Resume Parser & Project Hook Boxes (Dark Mode Base + Light Mode Overrides) */
+.resume-drop-zone {
+  border: 2px dashed rgba(255, 255, 255, 0.18);
+  border-radius: var(--radius-md);
+  padding: 1.8rem 1rem;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.resume-drop-zone:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
+}
+
+.resume-drop-zone.is-dragover {
+  border-color: var(--secondary);
+  background: rgba(6, 182, 212, 0.1);
+}
+
+.resume-drop-zone-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(99, 102, 241, 0.15);
+  color: var(--primary-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 0.75rem;
+}
+
+.resume-drop-zone-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #fff;
+}
+
+.resume-drop-zone-subtitle {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 0.25rem;
+}
+
+.resume-drop-zone-parsing {
+  color: var(--secondary);
+}
+
+.resume-project-hook-box {
+  padding: 1.25rem;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1.5px solid rgba(16, 185, 129, 0.3);
+  border-radius: var(--radius-md);
+}
+
+.resume-project-hook-heading {
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: #34d399;
+  overflow-wrap: anywhere;
+}
+
+.resume-skill-chip {
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.72rem;
+  color: var(--text-main);
+}
+
+.resume-project-hook-projects {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.6rem;
+  overflow-wrap: anywhere;
+}
+
+.resume-project-hook-projects strong {
+  color: #fff;
+}
+
+[data-theme="light"] .resume-parser-card {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="light"] .resume-parser-heading {
+  color: #0f172a;
+}
+
+[data-theme="light"] .resume-parser-desc {
+  color: #475569;
+}
+
+[data-theme="light"] .resume-drop-zone {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+[data-theme="light"] .resume-drop-zone:hover,
+[data-theme="light"] .resume-drop-zone:focus-visible {
+  background: #f1f5f9;
+  border-color: var(--primary);
+}
+
+[data-theme="light"] .resume-drop-zone.is-dragover {
+  background: #e0f2fe;
+  border-color: var(--secondary);
+}
+
+[data-theme="light"] .resume-drop-zone-icon {
+  background: #e0e7ff;
+  color: var(--primary);
+}
+
+[data-theme="light"] .resume-drop-zone-title {
+  color: #0f172a;
+}
+
+[data-theme="light"] .resume-drop-zone-subtitle {
+  color: #475569;
+}
+
+[data-theme="light"] .resume-drop-zone-parsing {
+  color: #0369a1;
+  font-weight: 600;
+}
+
+[data-theme="light"] .resume-project-hook-box {
+  background: #f0fdf4;
+  border-color: #86efac;
+}
+
+[data-theme="light"] .resume-project-hook-heading {
+  color: #047857;
+}
+
+[data-theme="light"] .resume-skill-chip {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #0f172a;
+}
+
+[data-theme="light"] .resume-project-hook-projects {
+  color: #334155;
+}
+
+[data-theme="light"] .resume-project-hook-projects strong {
+  color: #0f172a;
+}
+
+@media (max-width: 768px) {
+  .resume-parser-grid.has-parsed-resume {
+    grid-template-columns: 1fr !important;
+  }
+}
+
 /* Free Demo Interview Question Cards (Dark Mode Base + Light Mode Overrides) */
 .glass-card.demo-question-card {
   padding: 1.25rem 1.55rem;
