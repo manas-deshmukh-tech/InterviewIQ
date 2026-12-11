@@ -1066,10 +1066,87 @@ body {
 }
 
 @media (max-width: 520px) {
-  .profile-avatar-wrapper {
+  .profile-avatar-wrapper,
+  .profile-summary-card {
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+.profile-summary-card {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 1.2rem;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.profile-summary-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.profile-summary-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.profile-summary-name {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #fff;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.profile-summary-email {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  margin-top: 0.2rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.profile-summary-badges {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.profile-verified-badge {
+  font-size: 0.7rem;
+  padding: 0.2rem 0.5rem;
+}
+
+[data-theme="light"] .profile-summary-card {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+[data-theme="light"] .profile-summary-name {
+  color: #0f172a;
+}
+
+[data-theme="light"] .profile-summary-email {
+  color: #475569;
+}
+
+[data-theme="light"] .profile-summary-card .role-pill.Candidate {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+[data-theme="light"] .profile-summary-card .profile-verified-badge {
+  background: #d1fae5;
+  color: #065f46;
+  border-color: #6ee7b7;
 }
 
 [data-theme="light"] .profile-avatar-confirm {

@@ -360,4 +360,35 @@ test('InterviewIQ — Optional Profile Track & Experience Level Suite', async (t
     assert.equal(cssSrc.includes('color-scheme: light;'), true);
     assert.equal(cssSrc.includes('color-scheme: dark;'), true);
   });
+
+  await t.test('7. My Profile summary card removes hardcoded dark background and defines Light Mode contrast rules', () => {
+    appendedElements.length = 0;
+    renderEditProfileModal({
+      id: 'usr_summary_1',
+      name: 'Swayam Kadam',
+      email: 'swayam.very.long.candidate.email.address@interviewiq.example.com',
+      role: 'Candidate',
+      targetRole: 'Software Developer',
+      level: 'Entry Level'
+    });
+
+    const root = appendedElements.at(-1);
+    const summaryCard = root.querySelector('.profile-summary-card');
+    assert.ok(summaryCard);
+    assert.equal(summaryCard.attributes.style, undefined);
+    assert.equal(root.innerHTML.includes('rgba(15,23,42,0.5)'), false);
+    assert.ok(root.querySelector('.profile-summary-name'));
+    assert.ok(root.querySelector('.profile-summary-email'));
+    assert.ok(root.querySelector('.profile-verified-badge'));
+    assert.equal(root.innerHTML.includes('swayam.very.long.candidate.email.address@interviewiq.example.com'), true);
+
+    const cssSrc = fs.readFileSync(path.resolve('src/styles/main.css'), 'utf8');
+    assert.equal(cssSrc.includes('.profile-summary-card {'), true);
+    assert.equal(cssSrc.includes('[data-theme="light"] .profile-summary-card'), true);
+    assert.equal(cssSrc.includes('[data-theme="light"] .profile-summary-name'), true);
+    assert.equal(cssSrc.includes('[data-theme="light"] .profile-summary-email'), true);
+    assert.equal(cssSrc.includes('[data-theme="light"] .profile-summary-card .role-pill.Candidate'), true);
+    assert.equal(cssSrc.includes('[data-theme="light"] .profile-summary-card .profile-verified-badge'), true);
+    assert.equal(cssSrc.includes('overflow-wrap: anywhere;'), true);
+  });
 });

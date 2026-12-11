@@ -167,16 +167,16 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
       return `
         <div class="fade-in">
           <!-- User Summary Header -->
-          <div style="display: flex; align-items: center; gap: 1.25rem; padding: 1.2rem; background: rgba(15,23,42,0.5); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
-            <img src="${currentUser.avatar || selectedAvatar}" alt="${displayName}" class="profile-avatar-preview" style="width: 72px; height: 72px;" />
-            <div style="flex: 1;">
-              <div style="display: flex; align-items: center; gap: 0.5rem;">
-                <h3 style="font-size: 1.25rem; font-weight: 700; color: #fff;">${displayName}</h3>
-                <span class="role-pill ${currentUser.role || 'Candidate'}">${currentUser.role || 'Candidate'}</span>
+          <div class="profile-summary-card">
+            <img src="${escapeHtml(currentUser.avatar || selectedAvatar)}" alt="${escapeHtml(displayName)}" class="profile-avatar-preview" style="width: 72px; height: 72px;" />
+            <div class="profile-summary-meta">
+              <div class="profile-summary-header">
+                <h3 class="profile-summary-name">${escapeHtml(displayName)}</h3>
+                <span class="role-pill ${escapeHtml(currentUser.role || 'Candidate')}">${escapeHtml(currentUser.role || 'Candidate')}</span>
               </div>
-              <div style="color: var(--text-secondary); font-size: 0.85rem; margin-top: 0.2rem;">${currentUser.email}</div>
-              <div style="display: flex; gap: 0.5rem; margin-top: 0.4rem;">
-                <span class="badge badge-emerald" style="font-size: 0.7rem; padding: 0.2rem 0.5rem;">Verified Candidate</span>
+              <div class="profile-summary-email">${escapeHtml(currentUser.email || '')}</div>
+              <div class="profile-summary-badges">
+                <span class="badge badge-emerald profile-verified-badge">Verified Candidate</span>
               </div>
             </div>
           </div>
