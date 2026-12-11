@@ -2,6 +2,7 @@ import { SpeechEngine } from './speechEngine.js';
 import { evaluateAnswer, evaluateAnswerAsync } from './scoringEngine.js';
 import { FaceAnalysisEngine, renderFaceAlertOverlay } from './faceAnalysisEngine.js';
 import { renderTelemetryMetricsHTML, setTranscriptBoxState } from './liveInterviewUI.js';
+import { INTERVIEWERS } from '../data/questionBank.js';
 
 // 3 fixed demo questions with comprehensive ideal answers and concept keywords
 const DEMO_QUESTIONS = [
@@ -31,18 +32,112 @@ const DEMO_QUESTIONS = [
   }
 ];
 
-// AI Interviewer character metadata
-const AI_INTERVIEWER = {
+// Safe default interviewer profile if the configured collection is empty or invalid
+const FALLBACK_DEMO_INTERVIEWER = {
+  id: 'vikram',
   name: 'Vikram Malhotra',
   title: 'Executive Hiring Director',
+  gender: 'male',
   company: 'InterviewIQ',
-  avatarImage: '/interviewers/vikram_malhotra.jpg',
-  greetings: [
-    "Hello! I am Vikram Malhotra, your interview evaluator today. Let's start with our first question.",
-    "Thank you for that response. Let's proceed to question number two.",
-    "Excellent. Here is your third and final question."
-  ]
+  avatarImage: '/interviewers/vikram_malhotra.jpg'
 };
+
+function buildDemoInterviewerProfile(rawProfile) {
+  const source = (rawProfile && typeof rawProfile === 'object') ? rawProfile : FALLBACK_DEMO_INTERVIEWER;
+  const name = typeof source.name === 'string' && source.name.trim()
+    ? source.name.trim()
+    : FALLBACK_DEMO_INTERVIEWER.name;
+  const avatarImage = typeof source.avatarImage === 'string' && source.avatarImage.trim()
+    ? source.avatarImage.trim()
+    : FALLBACK_DEMO_INTERVIEWER.avatarImage;
+  const greetings = Array.isArray(source.greetings) && source.greetings.length > 0
+    ? [...source.greetings]
+    : [
+        `Hello! I am ${name}, your interview evaluator today. Let's start with our first question.`,
+        "Thank you for that response. Let's proceed to question number two.",
+        'Excellent. Here is your third and final question.'
+      ];
+
+  return {
+    id: source.id || FALLBACK_DEMO_INTERVIEWER.id,
+    name,
+    title: source.title || FALLBACK_DEMO_INTERVIEWER.title,
+    gender: source.gender === 'female' ? 'female' : 'male',
+    company: source.company || 'InterviewIQ',
+    avatarImage,
+    greetings
+  };
+}
+
+/**
+ * Randomly selects one interviewer profile from the configured collection,
+ * falling back safely when the collection is empty, single-item, or invalid.
+ */
+export function selectRandomDemoInterviewer(interviewers = INTERVIEWERS, randomFn = Math.random) {
+  const valid = Array.isArray(interviewers)
+    ? interviewers.filter(
+        (entry) => entry
+          && typeof entry === 'object'
+          && typeof entry.name === 'string'
+          && entry.name.trim().length > 0
+          && typeof entry.avatarImage === 'string'
+          && entry.avatarImage.trim().length > 0
+      )
+    : [];
+
+  if (valid.length === 0) {
+    return buildDemoInterviewerProfile(FALLBACK_DEMO_INTERVIEWER);
+  }
+  if (valid.length === 1) {
+    return buildDemoInterviewerProfile(valid[0]);
+  }
+
+  const rawRandom = typeof randomFn === 'function' ? Number(randomFn()) : Math.random();
+  const normalized = Number.isFinite(rawRandom)
+    ? Math.min(0.999999999999, Math.max(0, rawRandom))
+    : 0;
+  const index = Math.floor(normalized * valid.length);
+  return buildDemoInterviewerProfile(valid[index]);
+}
+
+/**
+ * Initializes a new demo session with a randomly chosen interviewer,
+ * or preserves the existing interviewer when resuming a session.
+ */
+export function createDemoSessionState(options = {}) {
+  const {
+    existingSession = null,
+    forceNew = false,
+    interviewers = INTERVIEWERS,
+    randomFn = Math.random
+  } = options || {};
+
+  if (existingSession && !forceNew && existingSession.interviewer) {
+    return {
+      interviewer: buildDemoInterviewerProfile(existingSession.interviewer),
+      phase: existingSession.phase || 'intro',
+      currentQIndex: Number.isInteger(existingSession.currentQIndex) ? existingSession.currentQIndex : 0,
+      interviewState: existingSession.interviewState || 'INTERVIEWER_SPEAKING',
+      liveTranscript: existingSession.liveTranscript || '',
+      manualAnswerBuffer: existingSession.manualAnswerBuffer || '',
+      roundAnswers: Array.isArray(existingSession.roundAnswers) ? [...existingSession.roundAnswers] : [],
+      answerMode: existingSession.answerMode || 'auto',
+      remainingSeconds: Number.isFinite(existingSession.remainingSeconds) ? existingSession.remainingSeconds : 5 * 60
+    };
+  }
+
+  return {
+    interviewer: selectRandomDemoInterviewer(interviewers, randomFn),
+    phase: 'intro',
+    currentQIndex: 0,
+    interviewState: 'INTERVIEWER_SPEAKING',
+    liveTranscript: '',
+    manualAnswerBuffer: '',
+    roundAnswers: [],
+    answerMode: 'auto',
+    remainingSeconds: 5 * 60
+  };
+}
 
 /**
  * Human Avatar Controller
@@ -50,9 +145,10 @@ const AI_INTERVIEWER = {
  * without any artificial mouth overlays or lip distortions.
  */
 class HumanAvatarController {
-  constructor(containerEl, speechEngine) {
+  constructor(containerEl, speechEngine, interviewerId = 'vikram') {
     this.container = containerEl;
     this.speechEngine = speechEngine;
+    this.interviewerId = interviewerId || 'vikram';
     this.isSpeaking = false;
     this.currentText = '';
     this.animFrameId = null;
@@ -67,7 +163,7 @@ class HumanAvatarController {
 
     this.speechEngine.speak(
       text,
-      'vikram',
+      this.interviewerId,
       // onEnd
       () => {
         this.stopSpeech();
@@ -161,17 +257,20 @@ class HumanAvatarController {
 /**
  * Main Demo Interview Module
  */
-export function renderDemoInterview(container, onSignUp, onGoHome) {
-  let phase = 'intro'; // 'intro' | 'interview' | 'report'
-  let currentQIndex = 0;
-  let interviewState = 'INTERVIEWER_SPEAKING';
-  let liveTranscript = '';
-  let manualAnswerBuffer = '';
-  let roundAnswers = [];
-  let answerMode = 'auto'; // 'auto' (direct auto-listen) | 'manual' (click to speak)
+export function renderDemoInterview(container, onSignUp, onGoHome, options = {}) {
+  const sessionState = createDemoSessionState(options);
+  const sessionInterviewer = sessionState.interviewer;
+  let phase = sessionState.phase; // 'intro' | 'interview' | 'report'
+  let currentQIndex = sessionState.currentQIndex;
+  let interviewState = sessionState.interviewState;
+  let liveTranscript = sessionState.liveTranscript;
+  let manualAnswerBuffer = sessionState.manualAnswerBuffer;
+  let roundAnswers = sessionState.roundAnswers;
+  let answerMode = sessionState.answerMode; // 'auto' (direct auto-listen) | 'manual' (click to speak)
   const speechEngine = new SpeechEngine();
   let timerInterval = null;
-  let remainingSeconds = 5 * 60;
+  let introSpeechTimer = null;
+  let remainingSeconds = sessionState.remainingSeconds;
   let videoStream = null;
   let avatarController = null;
   const demoFaceEngine = new FaceAnalysisEngine({ minConfidence: 0.65, minConsecutiveFrames: 2 });
@@ -373,10 +472,10 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
           <div class="avatar-glow-ring">
             
             <!-- Photorealistic High-Definition Corporate Interviewer Portrait -->
-            <img 
-              src="${AI_INTERVIEWER.avatarImage}" 
-              alt="${AI_INTERVIEWER.name}" 
-              class="avatar-photo-base" 
+            <img
+              src="${sessionInterviewer.avatarImage}"
+              alt="${sessionInterviewer.name}"
+              class="avatar-photo-base"
             />
 
           </div>
@@ -391,8 +490,8 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
 
         <!-- Name & Professional Title -->
         <div style="text-align: center; margin-top: 5px;">
-          <div class="active-interviewer-name" style="font-size: ${customSize ? '1.35rem' : '1.05rem'};">${AI_INTERVIEWER.name}</div>
-          <div class="active-interviewer-title" style="font-size: ${customSize ? '0.94rem' : '0.76rem'};">${AI_INTERVIEWER.title}</div>
+          <div class="active-interviewer-name" style="font-size: ${customSize ? '1.35rem' : '1.05rem'};">${sessionInterviewer.name}</div>
+          <div class="active-interviewer-title" style="font-size: ${customSize ? '0.94rem' : '0.76rem'};">${sessionInterviewer.title}</div>
         </div>
 
       </div>
@@ -418,7 +517,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
             Free Demo Interview
           </h1>
           <p style="font-size: 1.2rem; color: var(--text-secondary); margin: 0 auto 0.55rem; line-height: 1.45;">
-            Meet <strong style="color: #38bdf8;">${AI_INTERVIEWER.name}</strong>, your AI interviewer. He will ask you 3 foundational interview questions using real voice.
+            Meet <strong style="color: #38bdf8;">${sessionInterviewer.name}</strong>, your AI interviewer. ${sessionInterviewer.gender === 'female' ? 'She' : 'He'} will ask you 3 foundational interview questions using real voice.
           </p>
           <div style="display: inline-flex; align-items: center; gap: 1.15rem; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); padding: 0.48rem 1.6rem; border-radius: 9999px; font-size: 0.96rem; color: var(--text-secondary); font-weight: 600; box-shadow: 0 4px 20px rgba(0,0,0,0.25);">
             <span style="display: inline-flex; align-items: center; gap: 0.45rem;">🗣️ Live Voice &amp; Video Interview</span>
@@ -462,17 +561,20 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
     `;
 
     // Initialize controller on preview avatar for natural blinking
-    avatarController = new HumanAvatarController(container, speechEngine);
+    avatarController = new HumanAvatarController(container, speechEngine, sessionInterviewer.id);
 
     container.querySelector('#demo-start-btn').addEventListener('click', () => {
       phase = 'interview';
+      sessionState.phase = 'interview';
       renderInterviewUI();
       startTimer();
       initWebcam();
 
-      // Short delay then Vikram greets and articulates the first question
-      setTimeout(() => {
-        const fullGreeting = `${AI_INTERVIEWER.greetings[0]} Question 1: ${getCurrentQuestionText()}`;
+      // Short delay then interviewer greets and articulates the first question
+      if (introSpeechTimer) clearTimeout(introSpeechTimer);
+      introSpeechTimer = setTimeout(() => {
+        introSpeechTimer = null;
+        const fullGreeting = `${sessionInterviewer.greetings[0]} Question 1: ${getCurrentQuestionText()}`;
         if (avatarController) {
           avatarController.speakText(fullGreeting, () => {
             onInterviewerFinishedSpeaking();
@@ -484,6 +586,8 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
     container.querySelector('#demo-back-btn').addEventListener('click', () => {
       document.body.classList.remove('interview-no-scroll');
       document.documentElement.classList.remove('interview-no-scroll');
+      if (introSpeechTimer) clearTimeout(introSpeechTimer);
+      if (timerInterval) clearInterval(timerInterval);
       if (avatarController) avatarController.destroy();
       if (onGoHome) onGoHome();
     });
@@ -527,7 +631,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
   function speakCurrentQuestion() {
     interviewState = 'INTERVIEWER_SPEAKING';
     updateUIState();
-    const prefix = AI_INTERVIEWER.greetings[currentQIndex];
+    const prefix = sessionInterviewer.greetings[currentQIndex] || sessionInterviewer.greetings[0];
     const fullSpeech = `${prefix} ${getCurrentQuestionText()}`;
 
     if (avatarController) {
@@ -601,6 +705,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
     });
 
     currentQIndex++;
+    sessionState.currentQIndex = currentQIndex;
     liveTranscript = '';
     manualAnswerBuffer = '';
     speechEngine.reset();
@@ -620,10 +725,12 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
   function finishDemo() {
     document.body.classList.remove('interview-no-scroll');
     document.documentElement.classList.remove('interview-no-scroll');
+    if (introSpeechTimer) clearTimeout(introSpeechTimer);
     if (timerInterval) clearInterval(timerInterval);
     if (avatarController) avatarController.destroy();
     stopWebcam();
     phase = 'report';
+    sessionState.phase = 'report';
     renderReport();
   }
 
@@ -662,7 +769,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
         setTranscriptBoxState(
           transcriptBox,
           'standby',
-          `${AI_INTERVIEWER.name} is speaking... System will ${answerMode === 'auto' ? 'auto-listen' : 'wait for you'} next.`
+          `${sessionInterviewer.name} is speaking... System will ${answerMode === 'auto' ? 'auto-listen' : 'wait for you'} next.`
         );
       } else {
         setTranscriptBoxState(
@@ -743,7 +850,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
         actionContainer.innerHTML = `
           <div class="active-speaking-status">
             <span class="active-speaking-dot"></span>
-            ${AI_INTERVIEWER.name} is speaking... (${answerMode === 'auto' ? 'Direct Auto-Listen will start' : 'Click to Speak ready'})
+            ${sessionInterviewer.name} is speaking... (${answerMode === 'auto' ? 'Direct Auto-Listen will start' : 'Click to Speak ready'})
           </div>
         `;
       }
@@ -934,7 +1041,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
 
     // Initialize controller for the active interview screen
     if (avatarController) avatarController.destroy();
-    avatarController = new HumanAvatarController(container, speechEngine);
+    avatarController = new HumanAvatarController(container, speechEngine, sessionInterviewer.id);
 
     const replayBtn = container.querySelector('#demo-replay-btn');
     if (replayBtn) {
@@ -1074,7 +1181,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
                 Demo Interview Evaluation Report
               </h1>
               <p style="font-size: 0.8rem; color: var(--text-secondary); margin: 0.15rem 0 0;">
-                Evaluated by <strong style="color: #38bdf8;">${AI_INTERVIEWER.name}</strong> • Combined Voice &amp; Video Proctoring Analysis
+                Evaluated by <strong style="color: #38bdf8;">${sessionInterviewer.name}</strong> • Combined Voice &amp; Video Proctoring Analysis
               </p>
             </div>
           </div>
@@ -1306,5 +1413,21 @@ export function renderDemoInterview(container, onSignUp, onGoHome) {
   }
 
   // ──── BOOT ────
-  renderIntro();
+  sessionState.cleanup = () => {
+    if (introSpeechTimer) clearTimeout(introSpeechTimer);
+    if (timerInterval) clearInterval(timerInterval);
+    if (avatarController) avatarController.destroy();
+    stopWebcam();
+  };
+
+  if (phase === 'report') {
+    renderReport();
+  } else if (phase === 'interview') {
+    renderInterviewUI();
+    updateUIState();
+  } else {
+    renderIntro();
+  }
+
+  return sessionState;
 }
