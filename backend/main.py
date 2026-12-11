@@ -23,6 +23,7 @@ import security as sec
 import ai_service
 import question_bank as qb
 import dashboard_analytics as da
+import preparation_roadmap as prep_roadmap
 from nlp_analyzer import NLPInterviewAnalyzer
 
 # Initialize SQLite database schema
@@ -1662,6 +1663,90 @@ def get_dashboard_analytics(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(ve)
         )
+
+
+class UpdatePreparationStatusRequest(BaseModel):
+    status: str = Field(..., min_length=3, max_length=24)
+
+
+@app.get("/api/preparation")
+def get_my_preparation(current_user: Dict[str, Any] = Depends(sec.get_current_user)):
+    """
+    Protected My Preparation roadmap endpoint.
+    Builds a personalized roadmap strictly for the authenticated user's profile track and level,
+    reconciled with their persisted preparation_progress rows.
+    """
+    fresh_user = db.get_user_by_id(current_user["id"]) or current_user
+    saved_rows = db.get_preparation_progress(fresh_user["id"])
+    roadmap = prep_roadmap.build_preparation_roadmap(fresh_user, saved_rows)
+    return {"success": True, "preparation": roadmap}
+
+
+@app.get("/api/preparation/summary")
+def get_my_preparation_summary(current_user: Dict[str, Any] = Depends(sec.get_current_user)):
+    """
+    Lightweight preparation summary for the Dashboard card, computed strictly from persisted DB state.
+    """
+    fresh_user = db.get_user_by_id(current_user["id"]) or current_user
+    saved_rows = db.get_preparation_progress(fresh_user["id"])
+    roadmap = prep_roadmap.build_preparation_roadmap(fresh_user, saved_rows)
+    return {
+        "success": True,
+        "summary": {
+            "targetTrack": roadmap["targetTrack"],
+            "isCustomTrack": roadmap["isCustomTrack"],
+            "isTrackSet": roadmap["isTrackSet"],
+            "experienceLevel": roadmap["experienceLevel"],
+            "isLevelSet": roadmap["isLevelSet"],
+            "metrics": roadmap["summary"],
+            "recommendedNext": roadmap["recommendedNext"],
+        },
+    }
+
+
+@app.put("/api/preparation/topics/{topic_id}")
+def update_preparation_topic_status(
+    topic_id: str,
+    req: UpdatePreparationStatusRequest,
+    current_user: Dict[str, Any] = Depends(sec.get_current_user),
+):
+    """
+    Updates a single preparation topic status ('not_started' | 'in_progress' | 'completed')
+    strictly for the authenticated user. Enforces server-derived ownership and input validation.
+    """
+    cleaned_topic_id = str(topic_id or "").strip()
+    saved_rows = db.get_preparation_progress(current_user["id"])
+    existing_ids = {r.get("topic_id") for r in saved_rows if r.get("topic_id")}
+
+    if not prep_roadmap.is_valid_topic_id(cleaned_topic_id) and cleaned_topic_id not in existing_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid preparation topic ID."
+        )
+
+    cleaned_status = str(req.status or "").strip().lower()
+    if cleaned_status not in prep_roadmap.VALID_PREPARATION_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid status. Allowed values: not_started, in_progress, completed."
+        )
+
+    fresh_user = db.get_user_by_id(current_user["id"]) or current_user
+    updated_row = db.upsert_preparation_topic_status(
+        user_id=fresh_user["id"],
+        topic_id=cleaned_topic_id,
+        status_val=cleaned_status,
+        track_snapshot=fresh_user.get("target_role"),
+        level_snapshot=fresh_user.get("level"),
+    )
+
+    all_rows = db.get_preparation_progress(fresh_user["id"])
+    roadmap = prep_roadmap.build_preparation_roadmap(fresh_user, all_rows)
+    return {
+        "success": True,
+        "updatedTopic": updated_row,
+        "preparation": roadmap,
+    }
 
 
 @app.post("/api/analytics/trends")

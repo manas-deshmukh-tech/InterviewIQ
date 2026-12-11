@@ -2,6 +2,7 @@ import { interviewStore, authState } from './auth.js';
 import { renderInterviewSetup } from './interviewSetup.js';
 import { groupInterviewSessions, getSessionScore } from './interviewGrouping.js';
 import { renderStudentDashboard } from './dashboardAnalytics.js';
+import { renderMyPreparation } from './preparation.js';
 
 /**
  * InterviewIQ Authenticated App Shell Layout
@@ -45,6 +46,8 @@ export function renderAppLayout(container, {
         return 'My Interviews';
       case 'practice_learn':
         return 'Practice & Learn';
+      case 'my_preparation':
+        return 'My Preparation';
       case 'my_progress':
         return 'My Progress';
       default:
@@ -123,6 +126,15 @@ export function renderAppLayout(container, {
                   <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
                 </svg>
                 <span>Practice &amp; Learn</span>
+              </button>
+
+              <!-- My Preparation -->
+              <button type="button" class="app-sidebar-nav-item ${currentActiveTab === 'my_preparation' ? 'active' : ''}" data-tab="my_preparation">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0;">
+                  <path d="M9 11l3 3L22 4"></path>
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                </svg>
+                <span>My Preparation</span>
               </button>
 
               <!-- My Progress -->
@@ -229,6 +241,8 @@ export function renderAppLayout(container, {
         return renderMyInterviews();
       case 'practice_learn':
         return renderPracticeLearn();
+      case 'my_preparation':
+        return `<div id="subview-my-preparation"></div>`;
       case 'my_progress':
         return renderMyProgress();
       default:
@@ -852,6 +866,31 @@ export function renderAppLayout(container, {
         }
       });
     });
+
+    // My Preparation subview
+    if (currentActiveTab === 'my_preparation') {
+      const prepRoot = container.querySelector('#subview-my-preparation');
+      if (prepRoot) {
+        renderMyPreparation(prepRoot, {
+          currentUser: user,
+          onOpenPracticeModule: (modIdx) => {
+            activePracticeModuleIdx = Number.isFinite(Number(modIdx)) ? Number(modIdx) : 0;
+            currentActiveTab = 'practice_learn';
+            if (onTabChange) onTabChange('practice_learn');
+            render();
+          },
+          onStartInterviewWithConfig: (cfg) => {
+            setupOverrideConfig = cfg;
+            currentActiveTab = 'start_interview';
+            if (onTabChange) onTabChange('start_interview');
+            render();
+          },
+          onEditProfile: () => {
+            if (onEditProfile) onEditProfile();
+          }
+        });
+      }
+    }
 
     // Start interview subview
     if (currentActiveTab === 'start_interview') {

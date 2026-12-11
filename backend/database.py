@@ -447,6 +447,25 @@ def init_db(use_test_db: bool = False):
             except Exception:
                 pass
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_progress (
+                id VARCHAR(128) NOT NULL,
+                user_id VARCHAR(64) NOT NULL,
+                topic_id VARCHAR(100) NOT NULL,
+                status VARCHAR(24) NOT NULL DEFAULT 'not_started',
+                track_snapshot VARCHAR(100) NULL,
+                level_snapshot VARCHAR(50) NULL,
+                updated_at VARCHAR(35) NOT NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_prep_user_topic (user_id, topic_id),
+                INDEX idx_prep_user (user_id),
+                CONSTRAINT fk_prep_user FOREIGN KEY (user_id)
+                    REFERENCES users (id)
+                    ON DELETE CASCADE
+                    ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+
     else:
         # SQLite DDL
         cursor.execute("""
@@ -564,6 +583,20 @@ def init_db(use_test_db: bool = False):
                 cursor.execute(f"ALTER TABLE interview_sessions ADD COLUMN {col_name} {col_type};")
             except Exception:
                 pass
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_progress (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                topic_id TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'not_started',
+                track_snapshot TEXT,
+                level_snapshot TEXT,
+                updated_at TEXT NOT NULL,
+                UNIQUE (user_id, topic_id),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """)
 
     conn.commit()
 
@@ -781,9 +814,10 @@ def complete_email_change(user_id: str, new_email: str, use_test_db: bool = Fals
 
 
 def delete_user(user_id: str, use_test_db: bool = False):
-    """Deletes a user and cascades their interview sessions."""
+    """Deletes a user and cascades their interview sessions and preparation progress."""
     conn = get_connection(use_test_db=use_test_db)
     cursor = conn.cursor()
+    cursor.execute("DELETE FROM preparation_progress WHERE user_id = ?", (user_id,))
     cursor.execute("DELETE FROM interview_sessions WHERE user_id = ?", (user_id,))
     cursor.execute("DELETE FROM users WHERE id = ?", (user_id,))
     conn.commit()
@@ -1148,4 +1182,69 @@ def save_interview_attempt(
         "recommendations": recommendations,
         "status": status,
         "createdAt": now_iso
+    }
+
+
+# ==================== Preparation Roadmap Progress Repository ====================
+
+def get_preparation_progress(user_id: str, use_test_db: bool = False) -> List[Dict[str, Any]]:
+    """Fetches all saved topic progress rows strictly for the given user_id."""
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT id, user_id, topic_id, status, track_snapshot, level_snapshot, updated_at
+        FROM preparation_progress
+        WHERE user_id = ?
+        ORDER BY updated_at DESC
+    """, (user_id,))
+    rows = cursor.fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def upsert_preparation_topic_status(
+    user_id: str,
+    topic_id: str,
+    status_val: str,
+    track_snapshot: Optional[str] = None,
+    level_snapshot: Optional[str] = None,
+    use_test_db: bool = False,
+) -> Dict[str, Any]:
+    """
+    Creates or updates a single topic status for the authenticated user without touching
+    other topics, interview records, or profile fields.
+    """
+    now_iso = datetime.utcnow().isoformat()
+    clean_track = _clean_optional_text(track_snapshot)
+    clean_level = _clean_optional_text(level_snapshot)
+
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id FROM preparation_progress WHERE user_id = ? AND topic_id = ?",
+            (user_id, topic_id),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            row_id = existing["id"] if isinstance(existing, dict) else existing[0]
+            cursor.execute("""
+                UPDATE preparation_progress
+                SET status = ?, track_snapshot = ?, level_snapshot = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+            """, (status_val, clean_track, clean_level, now_iso, row_id, user_id))
+        else:
+            row_id = f"prep_{user_id[:12]}_{topic_id[:48]}_{int(datetime.utcnow().timestamp() * 1000)}"
+            cursor.execute("""
+                INSERT INTO preparation_progress (id, user_id, topic_id, status, track_snapshot, level_snapshot, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (row_id, user_id, topic_id, status_val, clean_track, clean_level, now_iso))
+
+    return {
+        "id": row_id,
+        "user_id": user_id,
+        "topic_id": topic_id,
+        "status": status_val,
+        "track_snapshot": clean_track,
+        "level_snapshot": clean_level,
+        "updated_at": now_iso,
     }
