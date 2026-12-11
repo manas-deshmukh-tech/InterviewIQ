@@ -581,6 +581,73 @@ def get_single_user(user_id: str, current_user: Dict[str, Any] = Depends(sec.get
     return {"success": True, "user": user}
 
 
+MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MiB binary upload cap
+ALLOWED_AVATAR_DATA_MIME_PREFIXES = (
+    "data:image/png;base64,",
+    "data:image/jpeg;base64,",
+    "data:image/jpg;base64,",
+    "data:image/webp;base64,",
+)
+
+
+def _validate_and_normalize_avatar(raw_avatar: Optional[str]) -> Optional[str]:
+    """Validates profile avatar URLs or 2 MB PNG/JPG/WebP base64 data URIs."""
+    if raw_avatar is None:
+        return None
+    val = str(raw_avatar).strip()
+    if not val:
+        return None
+
+    lower_val = val.lower()
+    if lower_val.startswith("data:"):
+        matched_prefix = next((p for p in ALLOWED_AVATAR_DATA_MIME_PREFIXES if lower_val.startswith(p)), None)
+        if not matched_prefix:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported profile photo format. Only PNG, JPG, and WebP images are allowed."
+            )
+        b64_payload = val[len(matched_prefix):].strip()
+        if not b64_payload:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded profile photo data is empty."
+            )
+        # Check quick upper bound before decoding (~2.8 MB base64 for 2 MiB binary)
+        if len(b64_payload) > 2_850_000:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded profile photo exceeds the 2 MB size limit."
+            )
+        import base64
+        import binascii
+        try:
+            decoded = base64.b64decode(b64_payload, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded profile photo contains invalid base64 image data."
+            )
+        if len(decoded) > MAX_AVATAR_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded profile photo exceeds the 2 MB size limit."
+            )
+        return val
+
+    if lower_val.startswith("https://") or lower_val.startswith("http://"):
+        if len(val) > 500:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Avatar URL is too long."
+            )
+        return val
+
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Invalid avatar format."
+    )
+
+
 @app.put("/api/auth/user/{user_id}")
 def update_user_profile(
     user_id: str,
@@ -602,8 +669,16 @@ def update_user_profile(
     if "level" in raw_fields:
         fields["level"] = (raw_fields["level"] or "").strip() or None
     if "avatar" in raw_fields:
-        fields["avatar"] = raw_fields["avatar"]
-    updated = db.update_user(user_id, fields)
+        fields["avatar"] = _validate_and_normalize_avatar(raw_fields["avatar"])
+    try:
+        updated = db.update_user(user_id, fields)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to save profile changes to database."
+        ) from exc
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
     return {"success": True, "user": updated}

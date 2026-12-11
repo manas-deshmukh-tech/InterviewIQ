@@ -258,6 +258,33 @@ def get_connection(use_test_db: bool = False) -> UnifiedConnection:
 
 # ==================== Schema Creation & Seeding ====================
 
+def migrate_mysql_avatar_column(cursor) -> bool:
+    """
+    Safely widens MySQL users.avatar (e.g. VARCHAR(500) or TEXT) to MEDIUMTEXT NULL
+    without recreating the table or modifying existing avatar values.
+    Returns True if an ALTER was executed, False if already MEDIUMTEXT or skipped.
+    """
+    try:
+        cursor.execute(
+            "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'avatar'"
+        )
+        row = cursor.fetchone()
+        data_type = None
+        if isinstance(row, dict):
+            data_type = row.get("DATA_TYPE") or row.get("data_type")
+        elif row:
+            data_type = row[0]
+
+        if data_type and str(data_type).lower() == "mediumtext":
+            return False
+
+        cursor.execute("ALTER TABLE users MODIFY COLUMN avatar MEDIUMTEXT NULL;")
+        return True
+    except Exception:
+        return False
+
+
 def init_db(use_test_db: bool = False):
     """
     Initializes database schema and default records.
@@ -282,7 +309,7 @@ def init_db(use_test_db: bool = False):
                 consent_date VARCHAR(35) NULL,
                 target_role VARCHAR(100) NULL DEFAULT NULL,
                 level VARCHAR(50) NULL DEFAULT NULL,
-                avatar VARCHAR(500) NULL,
+                avatar MEDIUMTEXT NULL,
                 created_at VARCHAR(35) NOT NULL,
                 otp_attempts INT NOT NULL DEFAULT 0,
                 otp_last_sent_at VARCHAR(35) NULL,
@@ -327,6 +354,9 @@ def init_db(use_test_db: bool = False):
                 cursor.execute(col_alter)
             except Exception:
                 pass
+
+        # Safely widen MySQL users.avatar from VARCHAR(500)/TEXT to MEDIUMTEXT for 2MB Base64 images
+        migrate_mysql_avatar_column(cursor)
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS interview_sessions (
