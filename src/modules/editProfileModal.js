@@ -9,6 +9,31 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+const DEFAULT_AVATAR_URL = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150';
+const AVATAR_BG_COLORS = ['0284c7', '4f46e5', '7c3aed', '0891b2', '059669', '2563eb'];
+export const MAX_AVATAR_FILE_BYTES = 2 * 1024 * 1024;
+export const ALLOWED_AVATAR_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+const ALLOWED_AVATAR_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
+
+export function validateAvatarFile(file) {
+  if (!file) return { valid: false, error: 'No image file selected.' };
+  const mime = String(file.type || '').toLowerCase();
+  const name = String(file.name || '');
+  const hasAllowedMime = mime ? ALLOWED_AVATAR_MIME_TYPES.has(mime) : ALLOWED_AVATAR_EXTENSIONS.test(name);
+  if (!hasAllowedMime) {
+    return { valid: false, error: 'Unsupported file type. Please upload a PNG, JPG, or WebP image.' };
+  }
+  if (typeof file.size === 'number' && file.size > MAX_AVATAR_FILE_BYTES) {
+    return { valid: false, error: 'Selected image exceeds the 2 MB limit. Please choose a smaller file.' };
+  }
+  return { valid: true, error: null };
+}
+
+export function buildInitialsAvatarUrl(name, bgColor = '0284c7') {
+  const safeName = String(name || '').trim() || 'Candidate';
+  return `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(safeName)}&backgroundColor=${encodeURIComponent(bgColor)}`;
+}
+
 export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab = 'info') {
   const existing = document.getElementById('edit-profile-modal-root');
   if (existing) existing.remove();
@@ -18,7 +43,10 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
   root.className = 'modal-overlay';
 
   let currentTab = defaultTab; // 'info' | 'edit' | 'manage'
-  let selectedAvatar = currentUser.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150';
+  let selectedAvatar = currentUser.avatar || DEFAULT_AVATAR_URL;
+  let avatarBgIdx = 0;
+  let isGeneratingAvatar = false;
+  let pendingGenerateConfirm = false;
   let emailVerificationPending = false;
   let pendingNewEmail = '';
   let isSendingEmail = false;
@@ -136,25 +164,45 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
       `;
     }
 
+    const isUploadedPhoto = typeof selectedAvatar === 'string' && selectedAvatar.startsWith('data:image/');
+
     if (currentTab === 'edit') {
       return `
         <form id="edit-profile-form" class="fade-in">
           <!-- Profile Photo Section -->
           <div class="profile-avatar-wrapper">
-            <img src="${selectedAvatar}" alt="${currentUser.name}" id="profile-avatar-img" class="profile-avatar-preview" />
+            <img src="${escapeHtml(selectedAvatar)}" alt="${escapeHtml(currentUser.name || 'Candidate')}" id="profile-avatar-img" class="profile-avatar-preview" />
             <div class="profile-avatar-actions">
               <div style="font-size: 0.85rem; font-weight: 600; color: #fff;">Profile Photo</div>
-              <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                <label class="btn-upload-label" for="avatar-file-input">
+              <div class="profile-avatar-btn-row" style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
+                <label class="btn ${!isUploadedPhoto ? 'btn-primary' : 'btn-secondary'} btn-sm btn-upload-label" for="avatar-file-input" id="btn-upload-avatar-label" tabindex="0" role="button" aria-label="Upload custom profile photo">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                   Upload Photo
                 </label>
-                <input type="file" id="avatar-file-input" accept="image/*" style="display: none;" />
-                <button type="button" id="btn-generate-avatar" class="btn btn-secondary btn-sm" style="font-size: 0.75rem; padding: 0.35rem 0.65rem;">
-                  Generate
+                <input type="file" id="avatar-file-input" accept="image/png,image/jpeg,image/webp" style="display: none;" />
+                <button
+                  type="button"
+                  id="btn-generate-avatar"
+                  class="btn btn-secondary btn-sm profile-generate-avatar-btn"
+                  title="Generate a colorful initials avatar from your Full Name"
+                  aria-label="Generate initials avatar"
+                  ${isGeneratingAvatar ? 'disabled' : ''}
+                  style="font-size: 0.78rem; padding: 0.45rem 0.85rem; display: inline-flex; align-items: center; gap: 0.35rem;"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z"></path><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"></path></svg>
+                  <span class="generate-avatar-label">${isGeneratingAvatar ? 'Generating...' : 'Generate Avatar'}</span>
                 </button>
               </div>
-              <div style="font-size: 0.72rem; color: var(--text-muted);">Supports PNG, JPG, WebP under 2MB</div>
+              <div id="avatar-helper-text" style="font-size: 0.72rem; color: var(--text-muted);">Upload a PNG, JPG, or WebP photo (max 2 MB) or generate an initials avatar. Changes apply when you click Save Changes.</div>
+              ${pendingGenerateConfirm && isUploadedPhoto ? `
+                <div id="avatar-replace-confirm" class="profile-avatar-confirm" role="alertdialog" aria-live="polite">
+                  <span>Replace your uploaded photo with a generated initials avatar?</span>
+                  <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                    <button type="button" id="btn-confirm-generate-avatar" class="btn btn-primary btn-sm" style="font-size: 0.72rem; padding: 0.25rem 0.6rem;">Confirm Replace</button>
+                    <button type="button" id="btn-cancel-generate-avatar" class="btn btn-secondary btn-sm" style="font-size: 0.72rem; padding: 0.25rem 0.6rem;">Keep Photo</button>
+                  </div>
+                </div>
+              ` : ''}
             </div>
           </div>
 
@@ -318,12 +366,21 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
 
     if (tabEdit) {
       tabEdit.addEventListener('click', () => {
-        currentTab = currentTab === 'edit' ? 'info' : 'edit';
+        if (currentTab === 'edit') {
+          selectedAvatar = currentUser.avatar || DEFAULT_AVATAR_URL;
+          pendingGenerateConfirm = false;
+          currentTab = 'info';
+        } else {
+          pendingGenerateConfirm = false;
+          currentTab = 'edit';
+        }
         render();
       });
     }
     if (tabManage) {
       tabManage.addEventListener('click', () => {
+        selectedAvatar = currentUser.avatar || DEFAULT_AVATAR_URL;
+        pendingGenerateConfirm = false;
         currentTab = currentTab === 'manage' ? 'info' : 'manage';
         render();
       });
@@ -333,35 +390,145 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
     if (currentTab === 'edit') {
       const form = root.querySelector('#edit-profile-form');
       const fileInput = root.querySelector('#avatar-file-input');
+      const uploadLabel = root.querySelector('#btn-upload-avatar-label');
       const avatarImg = root.querySelector('#profile-avatar-img');
       const generateAvatarBtn = root.querySelector('#btn-generate-avatar');
+      const confirmGenerateBtn = root.querySelector('#btn-confirm-generate-avatar');
+      const cancelGenerateBtn = root.querySelector('#btn-cancel-generate-avatar');
       const cancelBtn = root.querySelector('#btn-cancel-edit-profile');
 
-      if (cancelBtn) cancelBtn.addEventListener('click', () => { currentTab = 'info'; render(); });
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', () => {
+          selectedAvatar = currentUser.avatar || DEFAULT_AVATAR_URL;
+          pendingGenerateConfirm = false;
+          currentTab = 'info';
+          render();
+        });
+      }
+
+      if (uploadLabel && fileInput) {
+        uploadLabel.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (typeof fileInput.click === 'function') fileInput.click();
+          }
+        });
+      }
 
       if (fileInput) {
         fileInput.addEventListener('change', (e) => {
-          const file = e.target.files[0];
+          const file = e.target.files?.[0];
           if (!file) return;
-          if (file.size > 2 * 1024 * 1024) {
-            showAlert('Selected image exceeds 2MB limit. Please choose a smaller file.');
+          const validation = validateAvatarFile(file);
+          if (!validation.valid) {
+            fileInput.value = '';
+            showAlert(validation.error);
             return;
           }
           const reader = new FileReader();
           reader.onload = (event) => {
-            selectedAvatar = event.target.result;
+            const result = String(event.target?.result || '');
+            if (!/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(result)) {
+              fileInput.value = '';
+              showAlert('Unsupported image encoding. Please choose a valid PNG, JPG, or WebP file.');
+              return;
+            }
+            selectedAvatar = result;
+            pendingGenerateConfirm = false;
             if (avatarImg) avatarImg.src = selectedAvatar;
+            const confirmBox = root.querySelector('#avatar-replace-confirm');
+            if (confirmBox) confirmBox.remove();
+          };
+          reader.onerror = () => {
+            fileInput.value = '';
+            showAlert('Could not read the selected image file. Please try again.');
           };
           reader.readAsDataURL(file);
         });
       }
 
+      const executeGenerateAvatar = () => {
+        const nameInput = root.querySelector('#edit-profile-name');
+        const nameVal = (nameInput ? nameInput.value.trim() : '') || currentUser.name || 'Candidate';
+        let color = AVATAR_BG_COLORS[avatarBgIdx % AVATAR_BG_COLORS.length];
+        avatarBgIdx += 1;
+        let nextUrl = buildInitialsAvatarUrl(nameVal, color);
+        if (nextUrl === selectedAvatar) {
+          color = AVATAR_BG_COLORS[avatarBgIdx % AVATAR_BG_COLORS.length];
+          avatarBgIdx += 1;
+          nextUrl = buildInitialsAvatarUrl(nameVal, color);
+        }
+
+        const setGenerateBtnLoading = (loading) => {
+          isGeneratingAvatar = loading;
+          if (generateAvatarBtn) {
+            generateAvatarBtn.disabled = loading;
+            const labelSpan = generateAvatarBtn.querySelector('.generate-avatar-label');
+            if (labelSpan) labelSpan.textContent = loading ? 'Generating...' : 'Generate Avatar';
+          }
+        };
+
+        const applyGenerated = (url) => {
+          selectedAvatar = url;
+          pendingGenerateConfirm = false;
+          setGenerateBtnLoading(false);
+          if (avatarImg) avatarImg.src = selectedAvatar;
+          const confirmBox = root.querySelector('#avatar-replace-confirm');
+          if (confirmBox) confirmBox.remove();
+        };
+
+        if (typeof Image === 'function') {
+          setGenerateBtnLoading(true);
+          const loader = new Image();
+          let settled = false;
+          const finishError = () => {
+            if (settled) return;
+            settled = true;
+            setGenerateBtnLoading(false);
+            pendingGenerateConfirm = false;
+            const confirmBox = root.querySelector('#avatar-replace-confirm');
+            if (confirmBox) confirmBox.remove();
+            showAlert('Could not generate initials avatar right now. Please check your internet connection or upload a photo.');
+          };
+          const timer = setTimeout(finishError, 6000);
+          loader.onload = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            applyGenerated(nextUrl);
+          };
+          loader.onerror = () => {
+            clearTimeout(timer);
+            finishError();
+          };
+          loader.src = nextUrl;
+        } else {
+          applyGenerated(nextUrl);
+        }
+      };
+
       if (generateAvatarBtn) {
         generateAvatarBtn.addEventListener('click', () => {
-          const nameVal = root.querySelector('#edit-profile-name').value.trim() || 'Candidate';
-          const seed = encodeURIComponent(nameVal + '_' + Date.now());
-          selectedAvatar = `https://api.dicebear.com/7.x/initials/svg?seed=${seed}&backgroundColor=0284c7,4f46e5,7c3aed`;
-          if (avatarImg) avatarImg.src = selectedAvatar;
+          if (isGeneratingAvatar) return;
+          if (typeof selectedAvatar === 'string' && selectedAvatar.startsWith('data:image/') && !pendingGenerateConfirm) {
+            pendingGenerateConfirm = true;
+            render();
+            return;
+          }
+          executeGenerateAvatar();
+        });
+      }
+
+      if (confirmGenerateBtn) {
+        confirmGenerateBtn.addEventListener('click', () => {
+          executeGenerateAvatar();
+        });
+      }
+
+      if (cancelGenerateBtn) {
+        cancelGenerateBtn.addEventListener('click', () => {
+          pendingGenerateConfirm = false;
+          render();
         });
       }
 

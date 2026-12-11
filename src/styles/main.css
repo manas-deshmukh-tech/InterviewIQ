@@ -984,17 +984,67 @@ body {
   font-size: 0.8rem;
   font-weight: 600;
   border-radius: var(--radius-sm);
-  background: var(--bg-glass-strong);
-  color: #fff;
-  border: 1px solid var(--border-subtle);
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
-.profile-avatar-actions .btn-upload-label:hover {
+.profile-avatar-actions .btn-upload-label.btn-secondary {
+  background: var(--bg-glass-strong);
+  color: #fff;
+  border: 1px solid var(--border-subtle);
+}
+
+.profile-avatar-actions .btn-upload-label.btn-secondary:hover {
   background: rgba(255, 255, 255, 0.12);
   border-color: var(--secondary);
   color: var(--secondary);
+}
+
+.profile-avatar-confirm {
+  margin-top: 0.35rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-sm);
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+  font-size: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+[data-theme="light"] .profile-avatar-wrapper {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.15);
+}
+
+[data-theme="light"] .profile-avatar-preview {
+  background: #e2e8f0;
+}
+
+[data-theme="light"] .profile-avatar-actions .btn-upload-label.btn-secondary {
+  background: #ffffff;
+  color: var(--text-main);
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+[data-theme="light"] .profile-avatar-actions .btn-upload-label.btn-secondary:hover {
+  background: #f1f5f9;
+  border-color: var(--secondary);
+  color: var(--secondary);
+}
+
+@media (max-width: 520px) {
+  .profile-avatar-wrapper {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+[data-theme="light"] .profile-avatar-confirm {
+  background: #fffbeb;
+  border-color: rgba(217, 119, 6, 0.35);
+  color: #92400e;
 }
 
 /* Profile Modal & Manage Account Tabs */
