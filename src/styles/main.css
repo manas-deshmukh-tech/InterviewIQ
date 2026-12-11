@@ -472,6 +472,7 @@ body {
 .input-select {
   width: 100%;
   cursor: pointer;
+  color-scheme: dark;
 }
 
 .input-select option {
@@ -479,8 +480,23 @@ body {
   color: #f8fafc;
 }
 
+.input-select option:checked {
+  background: #312e81;
+  color: #f8fafc;
+}
+
+[data-theme="light"] .input-select {
+  color-scheme: light;
+}
+
 [data-theme="light"] .input-select option {
   background: #ffffff;
+  color: #0f172a;
+}
+
+[data-theme="light"] .input-select option:hover,
+[data-theme="light"] .input-select option:checked {
+  background: #e0e7ff;
   color: #0f172a;
 }
 

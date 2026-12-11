@@ -277,7 +277,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
 
           <div class="input-group">
             <label class="input-label" for="edit-profile-level">Experience Level</label>
-            <select id="edit-profile-level" class="input-text" style="background: #1e293b; color: #fff;">
+            <select id="edit-profile-level" class="input-select">
               <option value="" ${!currentUser.level ? 'selected' : ''}>Not set</option>
               <option value="Entry Level" ${currentUser.level === 'Entry Level' ? 'selected' : ''}>Entry Level (0-2 yrs)</option>
               <option value="Mid Level" ${currentUser.level === 'Mid Level' ? 'selected' : ''}>Mid Level (3-5 yrs)</option>

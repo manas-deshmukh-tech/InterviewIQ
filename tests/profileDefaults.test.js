@@ -307,4 +307,57 @@ test('InterviewIQ — Optional Profile Track & Experience Level Suite', async (t
     assert.equal(candDashSrc.includes("currentUser.targetRole || 'Not set'"), true);
     assert.equal(candDashSrc.includes("currentUser.level || 'Not set'"), true);
   });
+
+  await t.test('6. Experience Level dropdown uses input-select without inline dark override and preserves options', async () => {
+    appendedElements.length = 0;
+    globalThis.localStorage.clear();
+    globalThis.localStorage.setItem(STORAGE_AUTH_TOKEN, 'jwt_level_theme');
+
+    const user = {
+      id: 'usr_level_1',
+      name: 'Meera Nair',
+      email: 'meera@example.com',
+      role: 'Candidate',
+      targetRole: 'Data Analyst',
+      level: 'Entry Level'
+    };
+    globalThis.localStorage.setItem('ai_interview_users', JSON.stringify([user]));
+    authState.setCurrentUser(user);
+
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).includes('/api/auth/user/usr_level_1')) {
+        const body = JSON.parse(options.body);
+        return {
+          ok: true,
+          json: async () => ({ success: true, user: { ...user, ...body } })
+        };
+      }
+      return { ok: false, json: async () => ({}) };
+    };
+
+    renderEditProfileModal(user, null, 'edit');
+    const root = appendedElements.at(-1);
+    const levelSelect = root.querySelector('#edit-profile-level');
+    assert.ok(levelSelect);
+    assert.equal(levelSelect.className, 'input-select');
+    assert.equal(levelSelect.attributes.style, undefined, 'Must not hardcode inline dark background/color on #edit-profile-level');
+    assert.equal(root.innerHTML.includes('#1e293b'), false);
+
+    // Selecting Senior Level saves and stays selected on reopening Edit Profile
+    levelSelect.value = 'Senior Level';
+    await root.querySelector('#edit-profile-form').dispatch('submit');
+    assert.equal(authState.getCurrentUser().level, 'Senior Level');
+    assert.equal(root.innerHTML.includes('Senior Level'), true);
+
+    root.querySelector('#tab-edit-profile').listeners.get('click')[0]();
+    const reopenedHtml = root.innerHTML;
+    assert.equal(reopenedHtml.includes('value="Senior Level" selected'), true);
+    assert.equal(reopenedHtml.includes('>Not set</option>'), true);
+
+    const cssSrc = fs.readFileSync(path.resolve('src/styles/main.css'), 'utf8');
+    assert.equal(cssSrc.includes('[data-theme="light"] .input-select'), true);
+    assert.equal(cssSrc.includes('[data-theme="light"] .input-select option'), true);
+    assert.equal(cssSrc.includes('color-scheme: light;'), true);
+    assert.equal(cssSrc.includes('color-scheme: dark;'), true);
+  });
 });
