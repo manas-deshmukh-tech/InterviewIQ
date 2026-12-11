@@ -286,7 +286,7 @@ test('InterviewIQ — Optional Profile Track & Experience Level Suite', async (t
     let callbackCalled = false;
     renderEditProfileModal(originalUser, () => { callbackCalled = true; }, 'edit');
     const root = appendedElements.at(-1);
-    root.querySelector('#edit-profile-target-role').value = 'Backend Engineer';
+    root.querySelector('#edit-profile-target-role').value = 'Software Developer';
     root.querySelector('#edit-profile-level').value = 'Mid Level';
 
     await root.querySelector('#edit-profile-form').dispatch('submit');

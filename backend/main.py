@@ -293,7 +293,7 @@ def register_user(req: RegisterRequest):
         "otp_attempts": 0,
         "otp_last_sent_at": now_iso,
         "consent_date": now_iso,
-        "target_role": (req.targetRole or "").strip() or None,
+        "target_role": _validate_and_normalize_target_role(req.targetRole),
         "level": (req.level or "").strip() or None,
         "avatar": f"https://api.dicebear.com/7.x/initials/svg?seed={req.name}&backgroundColor=0284c7,4f46e5,7c3aed",
         "created_at": now_iso
@@ -581,6 +581,7 @@ def get_single_user(user_id: str, current_user: Dict[str, Any] = Depends(sec.get
     return {"success": True, "user": user}
 
 
+MAX_TARGET_ROLE_LENGTH = 100
 MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MiB binary upload cap
 ALLOWED_AVATAR_DATA_MIME_PREFIXES = (
     "data:image/png;base64,",
@@ -588,6 +589,26 @@ ALLOWED_AVATAR_DATA_MIME_PREFIXES = (
     "data:image/jpg;base64,",
     "data:image/webp;base64,",
 )
+
+
+def _validate_and_normalize_target_role(raw_track: Optional[str]) -> Optional[str]:
+    """Trims optional career track, normalizes empty strings to None, and caps length at 100 chars."""
+    if raw_track is None:
+        return None
+    val = str(raw_track).strip()
+    if not val:
+        return None
+    if val == "__other__":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter your target career track."
+        )
+    if len(val) > MAX_TARGET_ROLE_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Target career track must be {MAX_TARGET_ROLE_LENGTH} characters or fewer."
+        )
+    return val
 
 
 def _validate_and_normalize_avatar(raw_avatar: Optional[str]) -> Optional[str]:
@@ -665,7 +686,7 @@ def update_user_profile(
         fields["name"] = raw_fields["name"].strip()
     if "targetRole" in raw_fields or "target_role" in raw_fields:
         raw_track = raw_fields["targetRole"] if "targetRole" in raw_fields else raw_fields["target_role"]
-        fields["target_role"] = (raw_track or "").strip() or None
+        fields["target_role"] = _validate_and_normalize_target_role(raw_track)
     if "level" in raw_fields:
         fields["level"] = (raw_fields["level"] or "").strip() or None
     if "avatar" in raw_fields:
