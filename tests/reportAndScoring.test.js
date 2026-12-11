@@ -14,6 +14,25 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
+// Ensure in-memory localStorage mock is present in Node before modules importing auth.js initialize
+if (typeof globalThis.localStorage === 'undefined') {
+  const memoryStorage = new Map();
+  globalThis.localStorage = {
+    getItem(key) {
+      return memoryStorage.has(key) ? memoryStorage.get(key) : null;
+    },
+    setItem(key, value) {
+      memoryStorage.set(String(key), String(value));
+    },
+    removeItem(key) {
+      memoryStorage.delete(String(key));
+    },
+    clear() {
+      memoryStorage.clear();
+    }
+  };
+}
+
 // Helper: 4-Pillar Score Formula
 function calculatePillarScore(rubric) {
   const correctness = Number(rubric?.correctness) || 0;

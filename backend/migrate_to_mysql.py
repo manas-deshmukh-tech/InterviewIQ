@@ -120,13 +120,16 @@ def run_migration():
                 consent_date VARCHAR(35) NULL,
                 target_role VARCHAR(100) NULL DEFAULT NULL,
                 level VARCHAR(50) NULL DEFAULT NULL,
-                avatar VARCHAR(500) NULL,
+                avatar MEDIUMTEXT NULL,
                 created_at VARCHAR(35) NOT NULL,
                 PRIMARY KEY (id),
                 UNIQUE KEY uq_users_email (email),
                 INDEX idx_users_role (role)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
+
+        from database import migrate_mysql_avatar_column
+        migrate_mysql_avatar_column(cur)
 
         cur.execute("""
             CREATE TABLE IF NOT EXISTS interview_sessions (
