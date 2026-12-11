@@ -3,6 +3,15 @@ import { parseResumeFile } from './resumeParser.js';
 import { getAuthHeaders, API_BASE } from './auth.js';
 import { SpeechEngine } from './speechEngine.js';
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function renderInterviewSetup(container, currentUser = {}, onStartInterview, initialConfig = null) {
   const safeUser = currentUser || {};
   const speechEngine = new SpeechEngine();
@@ -456,43 +465,43 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
         </div>
 
         <!-- Resume Parser Card (Appears in Step 1) -->
-        <div class="glass-card" style="padding: 1.85rem; margin-bottom: 2rem; border-radius: var(--radius-lg);">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.8rem;">
+        <div class="glass-card resume-parser-card" style="padding: 1.85rem; margin-bottom: 2rem; border-radius: var(--radius-lg);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.8rem; gap: 0.75rem; flex-wrap: wrap;">
             <div style="display: flex; align-items: center; gap: 0.6rem;">
               <span style="font-size: 1.35rem;">📄</span>
-              <h3 style="font-size: 1.2rem; font-weight: 800; color: #fff; margin: 0;">Resume Parser &amp; Project Hook (Optional)</h3>
+              <h3 class="resume-parser-heading" style="font-size: 1.2rem; font-weight: 800; color: #fff; margin: 0;">Resume Parser &amp; Project Hook (Optional)</h3>
             </div>
             <span class="badge badge-emerald">PDF / DOCX</span>
           </div>
-          <p style="font-size: 0.86rem; color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.45;">
+          <p class="resume-parser-desc" style="font-size: 0.86rem; color: var(--text-secondary); margin-bottom: 1.25rem; line-height: 1.45;">
             Upload your resume to extract validated skills, projects, and automatically calibrate customized project defense questions for your round.
           </p>
 
-          <div style="display: grid; grid-template-columns: ${parsedResumeData ? '1fr 1fr' : '1fr'}; gap: 1.5rem; align-items: center;">
+          <div class="resume-parser-grid ${parsedResumeData ? 'has-parsed-resume' : ''}" style="display: grid; grid-template-columns: ${parsedResumeData ? '1fr 1fr' : '1fr'}; gap: 1.5rem; align-items: center;">
             <!-- Upload Drop Area -->
-            <div id="resume-drop-zone" style="border: 2px dashed rgba(255,255,255,0.18); border-radius: var(--radius-md); padding: 1.8rem 1rem; text-align: center; cursor: pointer; transition: all 0.2s; background: rgba(15,23,42,0.45);">
+            <div id="resume-drop-zone" class="resume-drop-zone" role="button" tabindex="0" aria-label="Click or drag resume here">
               <input type="file" id="resume-file-input" accept=".pdf,.docx,.txt" style="display: none;" />
-              <div style="width: 46px; height: 46px; border-radius: 50%; background: rgba(99,102,241,0.15); color: var(--primary-light); display: flex; align-items: center; justify-content: center; margin: 0 auto 0.75rem;">
+              <div class="resume-drop-zone-icon">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
               </div>
-              <div style="font-weight: 700; font-size: 0.95rem; color: #fff;">Click or Drag Resume Here</div>
-              <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 0.25rem;">Supports text-based PDF or Word (.docx)</div>
+              <div class="resume-drop-zone-title">Click or Drag Resume Here</div>
+              <div class="resume-drop-zone-subtitle">Supports text-based PDF or Word (.docx)</div>
             </div>
 
             <!-- Parsed Results -->
             ${parsedResumeData ? `
-              <div style="padding: 1.25rem; background: rgba(16,185,129,0.08); border: 1.5px solid rgba(16,185,129,0.3); border-radius: var(--radius-md);">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
-                  <span style="font-weight: 800; font-size: 0.9rem; color: #34d399;">✓ Extracted from ${parsedResumeData.fileName}</span>
+              <div class="resume-project-hook-box">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; gap: 0.5rem; flex-wrap: wrap;">
+                  <span class="resume-project-hook-heading">✓ Extracted from ${escapeHtml(parsedResumeData.fileName)}</span>
                   <span class="badge badge-emerald" style="font-size: 0.72rem;">${parsedResumeData.skills.length} Skills</span>
                 </div>
                 <div style="display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.75rem;">
                   ${parsedResumeData.skills.slice(0, 10).map(s => `
-                    <span class="badge" style="background: rgba(255,255,255,0.08); font-size: 0.72rem; color: var(--text-main);">${s}</span>
+                    <span class="badge resume-skill-chip">${escapeHtml(s)}</span>
                   `).join('')}
                 </div>
-                <div style="font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 0.6rem;">
-                  <strong style="color: #fff;">Projects:</strong> ${parsedResumeData.projects.join(', ') || 'Identified'}
+                <div class="resume-project-hook-projects">
+                  <strong>Projects:</strong> ${escapeHtml(parsedResumeData.projects.join(', ') || 'Identified')}
                 </div>
                 <span class="badge badge-purple" style="font-size: 0.72rem;">${parsedResumeData.generatedQuestions.length} Personalized Project Defense Questions Attached</span>
               </div>
@@ -932,20 +941,25 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
     const fileInput = container.querySelector('#resume-file-input');
     if (dropZone && fileInput) {
       dropZone.addEventListener('click', () => fileInput.click());
-      
+      dropZone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+
       dropZone.addEventListener('dragover', (e) => {
         e.preventDefault();
-        dropZone.style.borderColor = 'var(--secondary)';
-        dropZone.style.background = 'rgba(6,182,212,0.1)';
+        dropZone.classList.add('is-dragover');
       });
 
       dropZone.addEventListener('dragleave', () => {
-        dropZone.style.borderColor = 'rgba(255,255,255,0.18)';
-        dropZone.style.background = 'rgba(15,23,42,0.45)';
+        dropZone.classList.remove('is-dragover');
       });
 
       dropZone.addEventListener('drop', async (e) => {
         e.preventDefault();
+        dropZone.classList.remove('is-dragover');
         if (e.dataTransfer.files && e.dataTransfer.files[0]) {
           await handleResumeFile(e.dataTransfer.files[0]);
         }
@@ -1118,7 +1132,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
   async function handleResumeFile(file) {
     const dropZone = container.querySelector('#resume-drop-zone');
     if (dropZone) {
-      dropZone.innerHTML = `<div style="color: var(--secondary);">Parsing & extracting skills from ${file.name}...</div>`;
+      dropZone.innerHTML = `<div class="resume-drop-zone-parsing">Parsing & extracting skills from ${escapeHtml(file.name)}...</div>`;
     }
     parsedResumeData = await parseResumeFile(file);
     if (parsedResumeData.projects[0]) {
