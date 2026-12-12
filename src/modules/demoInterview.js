@@ -1,7 +1,13 @@
 import { SpeechEngine } from './speechEngine.js';
+import { SUPPORTED_SPEECH_LANGS } from './speechTranscriptNormalizer.js';
 import { evaluateAnswer, evaluateAnswerAsync } from './scoringEngine.js';
 import { FaceAnalysisEngine, renderFaceAlertOverlay } from './faceAnalysisEngine.js';
-import { renderTelemetryMetricsHTML, setTranscriptBoxState } from './liveInterviewUI.js';
+import {
+  renderTelemetryMetricsHTML,
+  renderSpeechLangOptionsHTML,
+  setSpeechWarningState,
+  setTranscriptBoxState
+} from './liveInterviewUI.js';
 import { INTERVIEWERS } from '../data/questionBank.js';
 
 // 3 fixed demo questions with comprehensive ideal answers and concept keywords
@@ -264,7 +270,10 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   let currentQIndex = sessionState.currentQIndex;
   let interviewState = sessionState.interviewState;
   let liveTranscript = sessionState.liveTranscript;
+  let liveRawTranscript = '';
   let manualAnswerBuffer = sessionState.manualAnswerBuffer;
+  let speechPaused = false;
+  let speechWarning = '';
   let roundAnswers = sessionState.roundAnswers;
   let answerMode = sessionState.answerMode; // 'auto' (direct auto-listen) | 'manual' (click to speak)
   const speechEngine = new SpeechEngine();
@@ -630,6 +639,11 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
   function speakCurrentQuestion() {
     interviewState = 'INTERVIEWER_SPEAKING';
+    speechEngine.setContext({
+      questionText: getCurrentQuestionText(),
+      role: 'Candidate Demo',
+      category: 'Behavioral'
+    });
     updateUIState();
     const prefix = sessionInterviewer.greetings[currentQIndex] || sessionInterviewer.greetings[0];
     const fullSpeech = `${prefix} ${getCurrentQuestionText()}`;
@@ -642,14 +656,26 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   }
 
   async function startRecording() {
+    const resumingPaused = speechPaused && Boolean(liveTranscript);
+    speechPaused = false;
+    speechWarning = '';
     interviewState = 'RECORDING';
     updateUIState();
-    liveTranscript = '';
-    manualAnswerBuffer = '';
+    if (!resumingPaused) {
+      liveTranscript = '';
+      liveRawTranscript = '';
+      manualAnswerBuffer = '';
+    }
+
+    setSpeechWarningState(container.querySelector('#demo-speech-warning'), '');
 
     await speechEngine.startCandidateRecording({
-      onTranscriptUpdate: ({ transcript, fillers }) => {
+      preserveTranscript: resumingPaused,
+      onTranscriptUpdate: ({ transcript, rawTranscript, fillers }) => {
         liveTranscript = transcript;
+        liveRawTranscript = rawTranscript || transcript;
+        speechWarning = '';
+        setSpeechWarningState(container.querySelector('#demo-speech-warning'), '');
         const box = container.querySelector('#demo-transcript-box');
         setTranscriptBoxState(box, transcript ? 'live' : 'listening', transcript || 'Listening...');
         const fillerBadge = container.querySelector('#demo-filler-count');
@@ -662,12 +688,23 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           bar.style.height = `${h}px`;
         });
       },
-      onStateChange: () => {}
+      onStateChange: () => {},
+      onError: (message) => {
+        speechWarning = message;
+        setSpeechWarningState(container.querySelector('#demo-speech-warning'), message);
+        if (interviewState === 'RECORDING' && !speechEngine.isListening) {
+          interviewState = 'WAITING_FOR_ANSWER';
+          updateUIState();
+        }
+      }
     });
   }
 
   async function submitAnswer() {
+    if (interviewState === 'EVALUATING') return;
     interviewState = 'EVALUATING';
+    speechPaused = false;
+    speechWarning = '';
     updateUIState();
 
     const telemetry = await speechEngine.stopCandidateRecording();
@@ -679,6 +716,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     // Prioritize explicitly typed text if entered; otherwise use spoken transcript for THIS question
     const effectiveText = typedText || spokenText;
 
+    telemetry.rawTranscript = telemetry.rawTranscript || liveRawTranscript || spokenText;
     telemetry.transcript = effectiveText;
     if (!effectiveText) {
       telemetry.avgPaceWpm = 0;
@@ -707,7 +745,9 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     currentQIndex++;
     sessionState.currentQIndex = currentQIndex;
     liveTranscript = '';
+    liveRawTranscript = '';
     manualAnswerBuffer = '';
+    speechPaused = false;
     speechEngine.reset();
 
     if (currentQIndex < DEMO_QUESTIONS.length) {
@@ -725,6 +765,8 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   function finishDemo() {
     document.body.classList.remove('interview-no-scroll');
     document.documentElement.classList.remove('interview-no-scroll');
+    speechEngine.stopSpeaking();
+    speechEngine.reset();
     if (introSpeechTimer) clearTimeout(introSpeechTimer);
     if (timerInterval) clearInterval(timerInterval);
     if (avatarController) avatarController.destroy();
@@ -833,7 +875,12 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         const pauseBtn = container.querySelector('#demo-pause-btn');
         if (pauseBtn) {
           pauseBtn.addEventListener('click', async () => {
-            await speechEngine.stopCandidateRecording();
+            const paused = await speechEngine.pauseCandidateRecording();
+            if (paused?.transcript) {
+              liveTranscript = paused.transcript;
+              liveRawTranscript = paused.rawTranscript || paused.transcript;
+            }
+            speechPaused = true;
             interviewState = 'WAITING_FOR_ANSWER';
             updateUIState();
           });
@@ -999,15 +1046,24 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
             <!-- Real-time Speech-to-text Transcription -->
             <div class="active-transcription-panel">
               <div>
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.35rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
                   <div style="display: flex; align-items: center; gap: 0.4rem;">
                     <span class="active-panel-kicker">🎙️ Spoken Transcription</span>
                     <span id="demo-mic-status-pill" class="badge ${interviewState === 'RECORDING' ? 'badge-emerald' : 'badge-purple'}" style="font-size: 0.6rem;">
                       ${interviewState === 'RECORDING' ? (answerMode === 'auto' ? '● Auto-Listening' : '● Mic Active') : '○ Standby'}
                     </span>
                   </div>
-                  <span id="demo-filler-count" class="badge active-filler-badge" style="font-size: 0.62rem;">0 fillers</span>
+                  <div style="display: flex; align-items: center; gap: 0.35rem;">
+                    <select id="demo-speech-lang" class="active-lang-select" aria-label="Speech Recognition Accent" title="Speech recognition accent">
+                      ${renderSpeechLangOptionsHTML(speechEngine.getRecognitionLang(), SUPPORTED_SPEECH_LANGS)}
+                    </select>
+                    <button type="button" id="demo-edit-transcript-btn" class="active-edit-transcript-btn" title="Copy spoken transcript to the answer editor to fix any misheard word">
+                      ✏️ Edit
+                    </button>
+                    <span id="demo-filler-count" class="badge active-filler-badge" style="font-size: 0.62rem;">0 fillers</span>
+                  </div>
                 </div>
+                <div id="demo-speech-warning" class="active-speech-warning" style="display: ${speechWarning ? 'block' : 'none'};">${speechWarning}</div>
                 <div id="demo-transcript-box" class="active-transcript-content ${liveTranscript ? 'is-live-transcript' : 'is-standby'}">
                   ${liveTranscript || 'Microphone will capture speech here when you begin speaking...'}
                 </div>
@@ -1077,6 +1133,33 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       btnManual.addEventListener('click', async () => {
         answerMode = 'manual';
         updateUIState();
+      });
+    }
+
+    const demoManualArea = container.querySelector('#demo-manual-input');
+    if (demoManualArea) {
+      demoManualArea.addEventListener('input', () => {
+        manualAnswerBuffer = demoManualArea.value;
+      });
+    }
+
+    const demoEditBtn = container.querySelector('#demo-edit-transcript-btn');
+    if (demoEditBtn) {
+      demoEditBtn.addEventListener('click', () => {
+        const area = container.querySelector('#demo-manual-input');
+        const currentSpoken = (liveTranscript || speechEngine.recognizedTranscript || '').trim();
+        if (area && currentSpoken) {
+          area.value = currentSpoken;
+          manualAnswerBuffer = currentSpoken;
+          if (typeof area.focus === 'function') area.focus();
+        }
+      });
+    }
+
+    const demoLangSelect = container.querySelector('#demo-speech-lang');
+    if (demoLangSelect) {
+      demoLangSelect.addEventListener('change', (e) => {
+        speechEngine.setRecognitionLang(e.target.value);
       });
     }
 

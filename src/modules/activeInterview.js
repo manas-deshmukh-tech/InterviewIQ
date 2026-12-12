@@ -1,8 +1,14 @@
 import { SpeechEngine } from './speechEngine.js';
+import { SUPPORTED_SPEECH_LANGS } from './speechTranscriptNormalizer.js';
 import { evaluateAnswer, evaluateAnswerAsync } from './scoringEngine.js';
 import { PERSONAS, getInterviewer } from '../data/questionBank.js';
 import { FaceAnalysisEngine, renderFaceAlertOverlay } from './faceAnalysisEngine.js';
-import { renderTelemetryMetricsHTML, setTranscriptBoxState } from './liveInterviewUI.js';
+import {
+  renderTelemetryMetricsHTML,
+  renderSpeechLangOptionsHTML,
+  setSpeechWarningState,
+  setTranscriptBoxState
+} from './liveInterviewUI.js';
 
 // AI Interviewer default metadata fallback
 const DEFAULT_INTERVIEWER = {
@@ -192,8 +198,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   let interviewState = 'INTERVIEWER_SPEAKING';
   let answerMode = setupConfig.answerMode || 'auto'; // 'auto' | 'manual'
   let liveTranscript = '';
+  let liveRawTranscript = '';
   let liveFillers = [];
   let livePauses = 0;
+  let speechPaused = false;
+  let speechWarning = '';
   let timerInterval = null;
   let remainingSeconds = (setupConfig.timerMinutes || 15) * 60;
   let videoStream = null;
@@ -350,6 +359,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   function speakCurrentQuestion() {
     interviewState = 'INTERVIEWER_SPEAKING';
     const qText = getCurrentQuestionText();
+    speechEngine.setContext({
+      questionText: qText,
+      role: setupConfig?.role,
+      category: setupConfig?.category
+    });
     updateUIState();
 
     if (avatarController) {
@@ -371,16 +385,29 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   }
 
   async function startCandidateSpeech() {
+    const resumingPaused = speechPaused && Boolean(liveTranscript);
+    speechPaused = false;
+    speechWarning = '';
     interviewState = 'RECORDING';
     updateUIState();
-    liveTranscript = '';
-    manualAnswerBuffer = '';
+
+    if (!resumingPaused) {
+      liveTranscript = '';
+      liveRawTranscript = '';
+      manualAnswerBuffer = '';
+    }
+
+    setSpeechWarningState(container.querySelector('#active-speech-warning'), '');
 
     await speechEngine.startCandidateRecording({
-      onTranscriptUpdate: ({ transcript, fillers, pauses }) => {
+      preserveTranscript: resumingPaused,
+      onTranscriptUpdate: ({ transcript, rawTranscript, fillers, pauses }) => {
         liveTranscript = transcript;
+        liveRawTranscript = rawTranscript || transcript;
         liveFillers = fillers;
         livePauses = pauses;
+        speechWarning = '';
+        setSpeechWarningState(container.querySelector('#active-speech-warning'), '');
         const transcriptEl = container.querySelector('#active-transcript-box');
         setTranscriptBoxState(
           transcriptEl,
@@ -401,12 +428,23 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       },
       onStateChange: (state) => {
         console.log('Voice recognition state:', state);
+      },
+      onError: (message) => {
+        speechWarning = message;
+        setSpeechWarningState(container.querySelector('#active-speech-warning'), message);
+        if (interviewState === 'RECORDING' && !speechEngine.isListening) {
+          interviewState = 'WAITING_FOR_ANSWER';
+          updateUIState();
+        }
       }
     });
   }
 
   async function submitCandidateAnswer() {
+    if (interviewState === 'EVALUATING') return;
     interviewState = 'EVALUATING';
+    speechPaused = false;
+    speechWarning = '';
     updateUIState();
 
     const telemetry = await speechEngine.stopCandidateRecording();
@@ -418,6 +456,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
     const effectiveText = typedText || spokenText;
 
+    telemetry.rawTranscript = telemetry.rawTranscript || liveRawTranscript || spokenText;
     telemetry.transcript = effectiveText;
     if (!effectiveText) {
       telemetry.avgPaceWpm = 0;
@@ -450,7 +489,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       isAskingFollowUp = true;
       activeFollowUpText = dynamicFollowUp;
       liveTranscript = '';
+      liveRawTranscript = '';
       manualAnswerBuffer = '';
+      speechPaused = false;
       speechEngine.reset();
       renderInterviewUI();
       const manualInput = container.querySelector('#active-manual-input');
@@ -463,7 +504,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       activeFollowUpText = null;
       currentQIndex++;
       liveTranscript = '';
+      liveRawTranscript = '';
       manualAnswerBuffer = '';
+      speechPaused = false;
       speechEngine.reset();
 
       if (currentQIndex < setupConfig.questions.length) {
@@ -482,6 +525,8 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   function finishInterviewRound() {
     document.body.classList.remove('interview-no-scroll');
     document.documentElement.classList.remove('interview-no-scroll');
+    speechEngine.stopSpeaking();
+    speechEngine.reset();
     if (timerInterval) clearInterval(timerInterval);
     if (telemetryInterval) clearInterval(telemetryInterval);
     if (avatarController) avatarController.destroy();
@@ -654,7 +699,12 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         const pauseBtn = container.querySelector('#pause-mic-btn');
         if (pauseBtn) {
           pauseBtn.addEventListener('click', async () => {
-            await speechEngine.stopCandidateRecording();
+            const paused = await speechEngine.pauseCandidateRecording();
+            if (paused?.transcript) {
+              liveTranscript = paused.transcript;
+              liveRawTranscript = paused.rawTranscript || paused.transcript;
+            }
+            speechPaused = true;
             interviewState = 'WAITING_FOR_ANSWER';
             updateUIState();
           });
@@ -862,15 +912,24 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
             <!-- Real-time Speech-to-text Transcription -->
             <div class="active-transcription-panel">
               <div>
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.35rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
                   <div style="display: flex; align-items: center; gap: 0.4rem;">
                     <span class="active-panel-kicker">🎙️ Spoken Transcription</span>
                     <span id="active-mic-status-pill" class="badge ${interviewState === 'RECORDING' ? 'badge-emerald' : 'badge-purple'}" style="font-size: 0.6rem;">
                       ${interviewState === 'RECORDING' ? (answerMode === 'auto' ? '● Auto-Listening' : '● Mic Active') : '○ Standby'}
                     </span>
                   </div>
-                  <span id="active-filler-count" class="badge active-filler-badge" style="font-size: 0.62rem;">0 fillers</span>
+                  <div style="display: flex; align-items: center; gap: 0.35rem;">
+                    <select id="active-speech-lang" class="active-lang-select" aria-label="Speech Recognition Accent" title="Speech recognition accent">
+                      ${renderSpeechLangOptionsHTML(speechEngine.getRecognitionLang(), SUPPORTED_SPEECH_LANGS)}
+                    </select>
+                    <button type="button" id="active-edit-transcript-btn" class="active-edit-transcript-btn" title="Copy spoken transcript to the answer editor to fix any misheard word">
+                      ✏️ Edit
+                    </button>
+                    <span id="active-filler-count" class="badge active-filler-badge" style="font-size: 0.62rem;">0 fillers</span>
+                  </div>
                 </div>
+                <div id="active-speech-warning" class="active-speech-warning" style="display: ${speechWarning ? 'block' : 'none'};">${speechWarning}</div>
                 <div id="active-transcript-box" class="active-transcript-content ${liveTranscript ? 'is-live-transcript' : 'is-standby'}">
                   ${liveTranscript || 'Microphone will capture speech here when you begin speaking...'}
                 </div>
@@ -955,6 +1014,33 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           area.value = `In my project at scale, we hit a thread contention bottleneck in CPython due to GIL locking during batch report generation. Service p99 latency spiked past 1400ms. I refactored the pipeline to use Python's multiprocessing Pool with isolated shared memory segments rather than native threads, and decoupled async I/O in FastAPI. As a result, CPU utilization scaled across all 8 cores, reducing p99 latency by 68% down to 210ms and handling 8.5k requests/minute flawlessly.`;
           manualAnswerBuffer = area.value;
         }
+      });
+    }
+
+    const manualArea = container.querySelector('#active-manual-input');
+    if (manualArea) {
+      manualArea.addEventListener('input', () => {
+        manualAnswerBuffer = manualArea.value;
+      });
+    }
+
+    const editTranscriptBtn = container.querySelector('#active-edit-transcript-btn');
+    if (editTranscriptBtn) {
+      editTranscriptBtn.addEventListener('click', () => {
+        const area = container.querySelector('#active-manual-input');
+        const currentSpoken = (liveTranscript || speechEngine.recognizedTranscript || '').trim();
+        if (area && currentSpoken) {
+          area.value = currentSpoken;
+          manualAnswerBuffer = currentSpoken;
+          if (typeof area.focus === 'function') area.focus();
+        }
+      });
+    }
+
+    const langSelect = container.querySelector('#active-speech-lang');
+    if (langSelect) {
+      langSelect.addEventListener('change', (e) => {
+        speechEngine.setRecognitionLang(e.target.value);
       });
     }
 
