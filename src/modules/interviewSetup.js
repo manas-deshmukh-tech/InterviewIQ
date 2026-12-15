@@ -2,6 +2,7 @@ import { INTERVIEW_ROLES, QUESTION_BANK, PERSONAS, INTERVIEW_MODES, getQuestions
 import { parseResumeFile } from './resumeParser.js';
 import { getAuthHeaders, API_BASE } from './auth.js';
 import { SpeechEngine } from './speechEngine.js';
+import { generateInterviewSessionId, requestInterviewFullscreen } from './focusMonitor.js';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -1094,6 +1095,9 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
         launchBtn.disabled = true;
         launchBtn.innerHTML = `<span>Calibrating ${targetCount} Questions...</span>`;
 
+        // Request fullscreen while user-click activation is active; gracefully continues if unsupported/denied
+        await requestInterviewFullscreen(document.documentElement);
+
         let questions = [];
         let attemptNumber = 1;
         let attemptLabel = 'Attempt 1';
@@ -1137,6 +1141,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
         }
 
         const setupPayload = {
+          interviewId: generateInterviewSessionId(),
           role: effectiveTitle,
           roleId: selectedRole.id,
           level: selectedLevel,

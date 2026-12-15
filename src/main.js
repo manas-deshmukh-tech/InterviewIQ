@@ -10,6 +10,7 @@ import { renderDemoInterview } from './modules/demoInterview.js';
 import { renderAppLayout } from './modules/appLayout.js';
 import { interviewStore } from './modules/auth.js';
 import { clearDashboardAnalyticsCache } from './modules/dashboardData.js';
+import { loadActiveInterviewState, clearActiveInterviewState } from './modules/focusMonitor.js';
 
 // Application State: If no user is logged in, show the landing first page
 let initialUser = authState.getCurrentUser();
@@ -21,13 +22,51 @@ if (initialUser && initialUser.name === 'Alex Rivera') {
   authState.updateUser(initialUser.id, { name: 'Candidate', email: initialUser.email });
 }
 
+const initialRecovery = initialUser
+  ? loadActiveInterviewState(initialUser.id)
+  : { found: false, corrupt: false, state: null, error: null };
+
 const state = {
   currentUser: initialUser,
-  currentView: initialUser ? 'dashboard' : 'landing', // 'landing' | 'demo' | 'dashboard' | 'setup' | 'active_interview' | 'feedback_report'
+  currentView: initialUser
+    ? (initialRecovery.found ? 'active_interview' : 'dashboard')
+    : 'landing', // 'landing' | 'demo' | 'dashboard' | 'setup' | 'active_interview' | 'feedback_report'
   activeNavTab: 'dashboard', // 'dashboard' | 'start_interview' | 'my_interviews' | 'practice_learn' | 'my_progress'
-  activeSetupConfig: null,
-  activeReport: null
+  activeSetupConfig: initialRecovery.found
+    ? {
+        ...initialRecovery.state.setupConfig,
+        interviewId: initialRecovery.state.interviewId,
+        _recoveryState: initialRecovery.state
+      }
+    : null,
+  activeReport: null,
+  recoveryError: initialRecovery.corrupt ? initialRecovery.error : null
 };
+
+function showActiveInterviewNavBlockedNotice(message = 'Navigation is locked during an active interview. Use End Interview to finish or exit.') {
+  let banner = document.getElementById('iq-nav-lock-banner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'iq-nav-lock-banner';
+    banner.className = 'iq-nav-lock-banner';
+    banner.setAttribute('role', 'status');
+    banner.setAttribute('aria-live', 'polite');
+    document.body.appendChild(banner);
+  }
+  banner.textContent = message;
+  banner.classList.add('is-visible');
+  clearTimeout(showActiveInterviewNavBlockedNotice._timer);
+  showActiveInterviewNavBlockedNotice._timer = setTimeout(() => {
+    banner?.classList.remove('is-visible');
+  }, 4000);
+}
+
+function removeActiveInterviewNavBlockedNotice() {
+  const banner = document.getElementById('iq-nav-lock-banner');
+  if (banner && banner.parentNode) {
+    banner.parentNode.removeChild(banner);
+  }
+}
 
 // DOM Roots
 const appContainer = document.getElementById('app');
@@ -146,6 +185,11 @@ function updateHeader() {
 
   if (editProfileBtn) {
     editProfileBtn.addEventListener('click', () => {
+      if (state.currentView === 'active_interview') {
+        dropdownMenu.style.display = 'none';
+        showActiveInterviewNavBlockedNotice('Navigation is locked during an active interview. Use End Interview to finish or leave.');
+        return;
+      }
       dropdownMenu.style.display = 'none';
       renderEditProfileModal(state.currentUser, (updatedUser) => {
         state.currentUser = updatedUser;
@@ -156,6 +200,12 @@ function updateHeader() {
 
   if (logoutBtn) {
     logoutBtn.addEventListener('click', () => {
+      if (state.currentView === 'active_interview') {
+        dropdownMenu.style.display = 'none';
+        showActiveInterviewNavBlockedNotice('Sign out is disabled during an active interview. Use End Interview to finish or leave.');
+        return;
+      }
+      clearActiveInterviewState(state.currentUser?.id);
       authState.logout();
       state.currentUser = null;
       renderApp();
@@ -841,6 +891,9 @@ export function renderApp() {
       onStartActiveInterview: (setupConfig) => {
         state.activeSetupConfig = setupConfig;
         state.currentView = 'active_interview';
+        try {
+          window.history.pushState({ interviewiqActiveGuard: true }, '');
+        } catch {}
         renderApp();
       },
       onViewReport: (inv) => {
@@ -849,6 +902,7 @@ export function renderApp() {
         renderApp();
       },
       onSignOut: () => {
+        clearActiveInterviewState(state.currentUser?.id);
         authState.logout();
         state.currentUser = null;
         state.activeReport = null;
@@ -868,6 +922,11 @@ export function renderApp() {
         renderApp();
       }
     });
+    if (state.recoveryError) {
+      const msg = state.recoveryError;
+      state.recoveryError = null;
+      showActiveInterviewNavBlockedNotice(`Previous active session could not be restored: ${msg}`);
+    }
     return;
   } else if (state.currentView === 'active_interview') {
     document.body.classList.remove('logged-in-app');
@@ -877,8 +936,11 @@ export function renderApp() {
       state.activeSetupConfig,
       state.currentUser,
       (finalReport) => {
+        removeActiveInterviewNavBlockedNotice();
+        clearActiveInterviewState(state.currentUser?.id);
         // Save to interview store
         const saved = interviewStore.saveInterview(finalReport);
+        state.activeSetupConfig = null;
         state.activeReport = saved;
         state.currentView = 'feedback_report';
         renderApp();
@@ -914,6 +976,10 @@ export function renderApp() {
 // Global Nav Handlers
 brandLink.addEventListener('click', (e) => {
   e.preventDefault();
+  if (state.currentView === 'active_interview') {
+    showActiveInterviewNavBlockedNotice('Navigation is locked during an active interview. Use End Interview to finish or leave.');
+    return;
+  }
   document.body.classList.remove('interview-no-scroll', 'logged-in-app');
   document.documentElement.classList.remove('interview-no-scroll', 'logged-in-app');
   state.currentView = state.currentUser ? 'dashboard' : 'landing';
@@ -921,7 +987,21 @@ brandLink.addEventListener('click', (e) => {
   renderApp();
 });
 
+window.addEventListener('popstate', () => {
+  if (state.currentView === 'active_interview') {
+    try {
+      window.history.pushState({ interviewiqActiveGuard: true }, '');
+    } catch {}
+    showActiveInterviewNavBlockedNotice('Browser back navigation is disabled during an active interview. Use End Interview to finish or leave.');
+  }
+});
+
 // Initial boot
+if (state.currentView === 'active_interview') {
+  try {
+    window.history.pushState({ interviewiqActiveGuard: true }, '');
+  } catch {}
+}
 renderApp();
 
 // Sync logged-in user profile from MySQL on startup

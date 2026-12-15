@@ -10,7 +10,7 @@ Hardened FastAPI server featuring:
 
 from fastapi import FastAPI, HTTPException, Query, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Dict, Any, Optional
 import uvicorn
 import time
@@ -146,6 +146,25 @@ class PrepareQuestionsRequest(BaseModel):
 
 class BatchAnalyticsRequest(BaseModel):
     interviews: List[Dict[str, Any]]
+
+
+class FocusEventCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    interviewId: str = Field(..., min_length=3, max_length=64)
+    eventType: str = Field(..., min_length=4, max_length=32)
+    clientEventKey: str = Field(..., min_length=4, max_length=128)
+    attemptNumber: int = Field(default=1, ge=1, le=500)
+
+
+class FocusEventReturnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    interviewId: Optional[str] = Field(default=None, max_length=64)
+    clientEventKey: Optional[str] = Field(default=None, max_length=128)
+
+
+class FocusEventAcknowledgeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    interviewId: Optional[str] = Field(default=None, max_length=64)
 
 
 # ==================== Root & Health Checks ====================
@@ -1264,6 +1283,11 @@ def get_interviews(
         target_user = userId or current_user["id"]
 
     interviews = db.list_interviews(target_user)
+    grouped_focus = db.get_focus_events_grouped_by_interview(target_user)
+    for inv in interviews:
+        ev_list = grouped_focus.get(inv.get("id"), [])
+        inv["focusEvents"] = ev_list
+        inv["focusSummary"] = db.summarize_focus_events(ev_list)
     return {"success": True, "interviews": interviews}
 
 
@@ -1434,6 +1458,10 @@ def create_interview_session(
     interview_data["learningPlan"] = learning_plan
     interview_data["attemptProgression"] = progression
 
+    focus_events = db.get_focus_events_for_interview(inv_id, user_id=user_id)
+    interview_data["focusEvents"] = focus_events
+    interview_data["focusSummary"] = db.summarize_focus_events(focus_events)
+
     saved = db.save_interview(interview_data, enforced_user_id=user_id)
     return {
         "success": True,
@@ -1516,7 +1544,138 @@ def get_single_interview(
             detail="Access denied: You cannot view another candidate's interview session."
         )
 
+    focus_events = db.get_focus_events_for_interview(interview_id, user_id=inv.get("user_id"))
+    inv["focusEvents"] = focus_events
+    inv["focusSummary"] = db.summarize_focus_events(focus_events)
+    if isinstance(inv.get("report"), dict):
+        inv["report"]["focusEvents"] = focus_events
+        inv["report"]["focusSummary"] = inv["focusSummary"]
+
     return {"success": True, "interview": inv}
+
+
+# ==================== Strict Focus Mode Event Endpoints ====================
+
+@app.post("/api/interviews/focus-events", status_code=status.HTTP_201_CREATED)
+def record_interview_focus_event(
+    req: FocusEventCreateRequest,
+    current_user: Dict[str, Any] = Depends(sec.get_current_user),
+):
+    """
+    Records a browser visibility/fullscreen focus event for the authenticated candidate.
+    Authoritative UTC timestamps and sequence ordering are generated strictly on the server.
+    """
+    user_id = current_user["id"]
+    clean_interview_id = req.interviewId.strip()
+    if not clean_interview_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="interviewId is required.")
+
+    normalized_type = req.eventType.strip().upper()
+    if normalized_type not in db.ALLOWED_FOCUS_EVENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid focus eventType. Allowed values: {', '.join(db.ALLOWED_FOCUS_EVENT_TYPES)}."
+        )
+
+    owner_id = db.check_interview_focus_access(clean_interview_id, current_user)
+    if owner_id is not None and owner_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You cannot record focus events on another user's interview session."
+        )
+
+    event_row = db.record_focus_event(
+        user_id=user_id,
+        interview_id=clean_interview_id,
+        event_type=normalized_type,
+        client_event_key=req.clientEventKey,
+        attempt_number=req.attemptNumber,
+    )
+    return {"success": True, "event": event_row}
+
+
+@app.put("/api/interviews/focus-events/{event_id}/return")
+def complete_interview_focus_return(
+    event_id: str,
+    req: Optional[FocusEventReturnRequest] = None,
+    current_user: Dict[str, Any] = Depends(sec.get_current_user),
+):
+    """
+    Marks a candidate's return to the interview screen with a server UTC return timestamp
+    and server-computed away duration in seconds.
+    """
+    existing = db.get_focus_event_by_id(event_id)
+    if existing and existing.get("user_id") != current_user["id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You cannot modify another user's focus event."
+        )
+    if not existing:
+        if req and req.interviewId and req.clientEventKey:
+            updated = db.complete_focus_return_event(
+                user_id=current_user["id"],
+                interview_id=req.interviewId,
+                client_event_key=req.clientEventKey,
+            )
+            if updated:
+                return {"success": True, "event": updated}
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Focus event not found.")
+
+    updated = db.complete_focus_return_event(
+        user_id=current_user["id"],
+        event_id=event_id,
+    )
+    return {"success": True, "event": updated}
+
+
+@app.put("/api/interviews/focus-events/{event_id}/acknowledge")
+def acknowledge_interview_focus_warning(
+    event_id: str,
+    req: Optional[FocusEventAcknowledgeRequest] = None,
+    current_user: Dict[str, Any] = Depends(sec.get_current_user),
+):
+    """
+    Records candidate acknowledgement of a focus warning modal on the server.
+    """
+    existing = db.get_focus_event_by_id(event_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Focus event not found.")
+    if existing.get("user_id") != current_user["id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You cannot acknowledge another user's focus event."
+        )
+
+    updated = db.acknowledge_focus_event(user_id=current_user["id"], event_id=event_id)
+    return {"success": True, "event": updated}
+
+
+@app.get("/api/interviews/{interview_id}/focus-events")
+def get_interview_focus_events(
+    interview_id: str,
+    current_user: Dict[str, Any] = Depends(sec.get_current_user),
+):
+    """
+    Retrieves chronological focus monitoring events and summary for a specific interview session.
+    Strictly scoped to the authenticated candidate or authorized Mentor/Administrator.
+    """
+    owner_id = db.check_interview_focus_access(interview_id, current_user)
+    caller_role = current_user.get("role")
+    if owner_id is not None and owner_id != current_user["id"] and caller_role not in ("Administrator", "Mentor"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You cannot view another candidate's focus events."
+        )
+
+    target_user = owner_id if owner_id else current_user["id"]
+    events = db.get_focus_events_for_interview(interview_id, user_id=target_user)
+    summary = db.summarize_focus_events(events)
+    return {
+        "success": True,
+        "interviewId": interview_id,
+        "events": events,
+        "summary": summary,
+    }
 
 
 @app.delete("/api/interviews/{interview_id}")
