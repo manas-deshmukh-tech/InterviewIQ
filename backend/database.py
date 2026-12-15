@@ -538,6 +538,34 @@ def init_db(use_test_db: bool = False):
         except Exception:
             pass
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS candidate_verification_events (
+                id VARCHAR(128) NOT NULL,
+                user_id VARCHAR(64) NULL,
+                owner_scope_key VARCHAR(128) NOT NULL,
+                session_type VARCHAR(16) NOT NULL DEFAULT 'interview',
+                interview_id VARCHAR(64) NOT NULL,
+                attempt_number INT NOT NULL DEFAULT 1,
+                event_type VARCHAR(48) NOT NULL,
+                client_event_key VARCHAR(128) NOT NULL,
+                event_timestamp VARCHAR(35) NOT NULL,
+                end_timestamp VARCHAR(35) NULL,
+                duration_sec INT NULL,
+                confidence DECIMAL(5,4) NULL,
+                review_status VARCHAR(32) NOT NULL DEFAULT 'observed',
+                signal_summary VARCHAR(255) NULL,
+                event_sequence INT NOT NULL DEFAULT 1,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_ver_scope_inv_key (owner_scope_key, interview_id, session_type, client_event_key),
+                INDEX idx_ver_user_interview (user_id, interview_id, event_sequence),
+                INDEX idx_ver_interview (interview_id, session_type),
+                CONSTRAINT fk_ver_user FOREIGN KEY (user_id)
+                    REFERENCES users (id)
+                    ON DELETE CASCADE
+                    ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+
     else:
         # SQLite DDL
         cursor.execute("""
@@ -769,6 +797,34 @@ def init_db(use_test_db: bool = False):
         )
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_focus_interview ON interview_focus_events (interview_id, session_type)"
+        )
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS candidate_verification_events (
+                id TEXT PRIMARY KEY,
+                user_id TEXT,
+                owner_scope_key TEXT NOT NULL,
+                session_type TEXT NOT NULL DEFAULT 'interview',
+                interview_id TEXT NOT NULL,
+                attempt_number INTEGER NOT NULL DEFAULT 1,
+                event_type TEXT NOT NULL,
+                client_event_key TEXT NOT NULL,
+                event_timestamp TEXT NOT NULL,
+                end_timestamp TEXT,
+                duration_sec INTEGER,
+                confidence REAL,
+                review_status TEXT NOT NULL DEFAULT 'observed',
+                signal_summary TEXT,
+                event_sequence INTEGER NOT NULL DEFAULT 1,
+                UNIQUE (owner_scope_key, interview_id, session_type, client_event_key),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """)
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ver_user_interview ON candidate_verification_events (user_id, interview_id, event_sequence)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ver_interview ON candidate_verification_events (interview_id, session_type)"
         )
 
     conn.commit()
@@ -1160,10 +1216,11 @@ def save_interview(data: Dict[str, Any], enforced_user_id: Optional[str] = None,
 
 
 def delete_interview(interview_id: str, use_test_db: bool = False):
-    """Deletes an interview session and its associated focus events by ID."""
+    """Deletes an interview session and its associated focus and verification events by ID."""
     conn = get_connection(use_test_db=use_test_db)
     cursor = conn.cursor()
-    cursor.execute("DELETE FROM interview_focus_events WHERE interview_id = ?", (interview_id,))
+    cursor.execute("DELETE FROM candidate_verification_events WHERE interview_id = ? AND session_type = 'interview'", (interview_id,))
+    cursor.execute("DELETE FROM interview_focus_events WHERE interview_id = ? AND session_type = 'interview'", (interview_id,))
     cursor.execute("DELETE FROM interview_sessions WHERE id = ?", (interview_id,))
     conn.commit()
     conn.close()
@@ -1884,5 +1941,297 @@ def get_focus_events_grouped_by_interview(
     grouped: Dict[str, List[Dict[str, Any]]] = {}
     for row in rows:
         item = _serialize_focus_event(row)
+        grouped.setdefault(item["interview_id"], []).append(item)
+    return grouped
+
+
+# ==================== Candidate Presence & Speaker Verification Repository ====================
+
+ALLOWED_VERIFICATION_EVENT_TYPES = (
+    "FACE_NOT_DETECTED",
+    "MULTIPLE_FACES_DETECTED",
+    "VOICE_ACTIVITY_DETECTED",
+    "PROLONGED_SILENCE",
+    "POTENTIAL_SPEAKER_MISMATCH",
+    "VERIFICATION_INCONCLUSIVE",
+)
+
+VERIFICATION_REVIEW_STATUS_BY_TYPE = {
+    "POTENTIAL_SPEAKER_MISMATCH": "pending_review",
+    "MULTIPLE_FACES_DETECTED": "pending_review",
+    "VERIFICATION_INCONCLUSIVE": "inconclusive",
+    "FACE_NOT_DETECTED": "observed",
+    "VOICE_ACTIVITY_DETECTED": "observed",
+    "PROLONGED_SILENCE": "observed",
+}
+
+
+def _serialize_verification_event(row: Dict[str, Any]) -> Dict[str, Any]:
+    r = dict(row)
+    conf = r.get("confidence")
+    return {
+        "event_id": r["id"],
+        "id": r["id"],
+        "user_id": r.get("user_id"),
+        "session_type": r.get("session_type") or "interview",
+        "interview_id": r["interview_id"],
+        "attempt_number": int(r.get("attempt_number") or 1),
+        "event_type": r["event_type"],
+        "client_event_key": r["client_event_key"],
+        "event_timestamp": r["event_timestamp"],
+        "end_timestamp": r.get("end_timestamp"),
+        "duration_sec": int(r["duration_sec"]) if r.get("duration_sec") is not None else None,
+        "confidence": round(float(conf), 3) if conf is not None else None,
+        "review_status": r.get("review_status") or "observed",
+        "signal_summary": r.get("signal_summary") or "",
+        "event_sequence": int(r.get("event_sequence") or 1),
+    }
+
+
+def summarize_verification_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Summarizes candidate presence and speaker verification observations strictly separate from scores."""
+    items = list(events or [])
+    counts = {t: 0 for t in ALLOWED_VERIFICATION_EVENT_TYPES}
+    confidences = []
+    silence_sec = 0
+    mismatch_sec = 0
+
+    for ev in items:
+        et = ev.get("event_type")
+        if et in counts:
+            counts[et] += 1
+        c = ev.get("confidence")
+        if isinstance(c, (int, float)):
+            confidences.append(float(c))
+        dur = ev.get("duration_sec")
+        if isinstance(dur, (int, float)) and dur >= 0:
+            if et == "PROLONGED_SILENCE":
+                silence_sec += int(dur)
+            elif et == "POTENTIAL_SPEAKER_MISMATCH":
+                mismatch_sec += int(dur)
+
+    if counts["POTENTIAL_SPEAKER_MISMATCH"] > 0:
+        assoc_status = "Potential Mismatch"
+    elif counts["VOICE_ACTIVITY_DETECTED"] > 0 and counts["VERIFICATION_INCONCLUSIVE"] == 0:
+        assoc_status = "Consistent"
+    elif counts["VOICE_ACTIVITY_DETECTED"] > 0 and counts["VERIFICATION_INCONCLUSIVE"] > 0:
+        assoc_status = "Consistent" if counts["VOICE_ACTIVITY_DETECTED"] > counts["VERIFICATION_INCONCLUSIVE"] else "Inconclusive"
+    elif len(items) == 0:
+        assoc_status = "Not Available"
+    else:
+        assoc_status = "Inconclusive"
+
+    return {
+        "totalVerificationEvents": len(items),
+        "faceNotDetectedCount": counts["FACE_NOT_DETECTED"],
+        "multipleFacesCount": counts["MULTIPLE_FACES_DETECTED"],
+        "voiceActivityCount": counts["VOICE_ACTIVITY_DETECTED"],
+        "prolongedSilenceCount": counts["PROLONGED_SILENCE"],
+        "potentialMismatchCount": counts["POTENTIAL_SPEAKER_MISMATCH"],
+        "inconclusiveCount": counts["VERIFICATION_INCONCLUSIVE"],
+        "totalSilenceDurationSec": silence_sec,
+        "totalMismatchDurationSec": mismatch_sec,
+        "averageConfidence": round(sum(confidences) / len(confidences), 3) if confidences else None,
+        "associationStatus": assoc_status,
+    }
+
+
+def record_verification_event(
+    user_id: Optional[str],
+    interview_id: str,
+    event_type: str,
+    client_event_key: str,
+    attempt_number: int = 1,
+    session_type: str = "interview",
+    owner_scope_key: Optional[str] = None,
+    confidence: Optional[float] = None,
+    duration_sec: Optional[int] = None,
+    signal_summary: Optional[str] = None,
+    use_test_db: bool = False,
+) -> Dict[str, Any]:
+    """Idempotently stores a structured privacy-safe candidate verification observation."""
+    normalized_type = str(event_type or "").strip().upper()
+    if normalized_type not in ALLOWED_VERIFICATION_EVENT_TYPES:
+        raise ValueError(f"Unsupported verification event_type: {event_type}")
+
+    clean_session_type = str(session_type or "interview").strip().lower()
+    if clean_session_type not in ALLOWED_FOCUS_SESSION_TYPES:
+        raise ValueError(f"Unsupported session_type: {session_type}")
+
+    clean_key = str(client_event_key or "").strip()[:128]
+    if not clean_key:
+        raise ValueError("client_event_key is required.")
+
+    scope_key = str(owner_scope_key or (f"demo:{interview_id}" if clean_session_type == "demo" else user_id) or "").strip()
+    if not scope_key:
+        raise ValueError("owner_scope_key or user_id is required.")
+
+    safe_attempt = max(1, int(attempt_number or 1))
+    safe_conf = round(max(0.0, min(1.0, float(confidence))), 3) if confidence is not None else None
+    safe_dur = max(0, int(duration_sec)) if duration_sec is not None else None
+    clean_summary = str(signal_summary or "").strip()[:240] or None
+    review_status = VERIFICATION_REVIEW_STATUS_BY_TYPE.get(normalized_type, "observed")
+    now_iso = _utc_now_iso()
+
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT * FROM candidate_verification_events
+            WHERE owner_scope_key = ? AND interview_id = ? AND session_type = ? AND client_event_key = ?
+            """,
+            (scope_key, interview_id, clean_session_type, clean_key),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            return _serialize_verification_event(existing)
+
+        cursor.execute(
+            """
+            SELECT COALESCE(MAX(event_sequence), 0) AS max_seq
+            FROM candidate_verification_events
+            WHERE owner_scope_key = ? AND interview_id = ? AND session_type = ?
+            """,
+            (scope_key, interview_id, clean_session_type),
+        )
+        seq_row = cursor.fetchone()
+        next_seq = int((seq_row["max_seq"] if isinstance(seq_row, dict) else seq_row[0]) or 0) + 1
+
+        event_id = f"ver_{uuid.uuid4().hex[:16]}"
+        try:
+            cursor.execute(
+                """
+                INSERT INTO candidate_verification_events (
+                    id, user_id, owner_scope_key, session_type, interview_id,
+                    attempt_number, event_type, client_event_key, event_timestamp,
+                    end_timestamp, duration_sec, confidence, review_status,
+                    signal_summary, event_sequence
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event_id, user_id, scope_key, clean_session_type, interview_id,
+                    safe_attempt, normalized_type, clean_key, now_iso, safe_dur,
+                    safe_conf, review_status, clean_summary, next_seq,
+                ),
+            )
+        except Exception:
+            cursor.execute(
+                """
+                SELECT * FROM candidate_verification_events
+                WHERE owner_scope_key = ? AND interview_id = ? AND session_type = ? AND client_event_key = ?
+                """,
+                (scope_key, interview_id, clean_session_type, clean_key),
+            )
+            dup = cursor.fetchone()
+            if dup:
+                return _serialize_verification_event(dup)
+            raise
+
+        cursor.execute("SELECT * FROM candidate_verification_events WHERE id = ?", (event_id,))
+        return _serialize_verification_event(cursor.fetchone())
+
+
+def complete_verification_event(
+    event_id: str,
+    owner_scope_key: str,
+    session_type: str = "interview",
+    confidence: Optional[float] = None,
+    use_test_db: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Closes an ongoing verification observation with server end_timestamp and server-computed duration."""
+    now_dt = _utc_now_dt()
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT * FROM candidate_verification_events
+            WHERE id = ? AND owner_scope_key = ? AND session_type = ?
+            """,
+            (event_id, owner_scope_key, session_type),
+        )
+        target = cursor.fetchone()
+        if not target:
+            return None
+        if target.get("end_timestamp"):
+            return _serialize_verification_event(target)
+
+        start_dt = _parse_utc_iso(target.get("event_timestamp"))
+        duration_sec = max(0, int(round((now_dt - start_dt).total_seconds()))) if start_dt else 0
+        final_conf = round(max(0.0, min(1.0, float(confidence))), 3) if confidence is not None else target.get("confidence")
+
+        cursor.execute(
+            """
+            UPDATE candidate_verification_events
+            SET end_timestamp = ?, duration_sec = ?, confidence = ?
+            WHERE id = ? AND owner_scope_key = ?
+            """,
+            (now_iso, duration_sec, final_conf, event_id, owner_scope_key),
+        )
+        cursor.execute("SELECT * FROM candidate_verification_events WHERE id = ?", (event_id,))
+        return _serialize_verification_event(cursor.fetchone())
+
+
+def get_verification_event_by_id(event_id: str, use_test_db: bool = False) -> Optional[Dict[str, Any]]:
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM candidate_verification_events WHERE id = ?", (event_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return _serialize_verification_event(row) if row else None
+
+
+def get_verification_events_for_interview(
+    interview_id: str,
+    user_id: Optional[str] = None,
+    session_type: str = "interview",
+    use_test_db: bool = False,
+) -> List[Dict[str, Any]]:
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    if user_id and session_type == "interview":
+        cursor.execute(
+            """
+            SELECT * FROM candidate_verification_events
+            WHERE interview_id = ? AND user_id = ? AND session_type = 'interview'
+            ORDER BY event_sequence ASC, event_timestamp ASC
+            """,
+            (interview_id, user_id),
+        )
+    else:
+        cursor.execute(
+            """
+            SELECT * FROM candidate_verification_events
+            WHERE interview_id = ? AND session_type = ?
+            ORDER BY event_sequence ASC, event_timestamp ASC
+            """,
+            (interview_id, session_type),
+        )
+    rows = cursor.fetchall()
+    conn.close()
+    return [_serialize_verification_event(r) for r in rows]
+
+
+def get_verification_events_grouped_by_interview(
+    user_id: str,
+    use_test_db: bool = False,
+) -> Dict[str, List[Dict[str, Any]]]:
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT * FROM candidate_verification_events
+        WHERE user_id = ? AND session_type = 'interview'
+        ORDER BY event_sequence ASC, event_timestamp ASC
+        """,
+        (user_id,),
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for row in rows:
+        item = _serialize_verification_event(row)
         grouped.setdefault(item["interview_id"], []).append(item)
     return grouped

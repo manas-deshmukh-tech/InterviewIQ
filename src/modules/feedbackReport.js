@@ -1,6 +1,7 @@
 import confetti from 'canvas-confetti';
 import { getSessionScore } from './interviewGrouping.js';
 import { fetchInterviewFocusEvents, renderFocusMonitoringSectionHtml } from './focusMonitor.js';
+import { fetchInterviewVerificationEvents, renderCandidateVerificationSectionHtml } from './candidateVerification.js';
 
 export function renderFeedbackReport(container, rawReport, onReturnHome, onRetakeInterview) {
   const nested = (rawReport && typeof rawReport.report === 'object') ? rawReport.report : {};
@@ -85,6 +86,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
   // Tab state: number (0 to answers.length - 1) or 'all'
   let selectedTab = 0;
   let fetchedFocusData = null;
+  let fetchedVerificationData = null;
 
   function getScoreColor(score) {
     if (typeof score !== 'number') return '#94a3b8';
@@ -513,6 +515,10 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           ${renderFocusMonitoringSectionHtml(report, fetchedFocusData)}
         </div>
 
+        <div id="candidate-verification-report-mount">
+          ${renderCandidateVerificationSectionHtml(report, fetchedVerificationData)}
+        </div>
+
         <!-- ========================================================
              CHRONOLOGICAL ATTEMPT PROGRESSION & COMPARISON
              ======================================================== -->
@@ -829,6 +835,17 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
       const mount = container.querySelector('#focus-monitoring-report-mount');
       if (mount) {
         mount.innerHTML = renderFocusMonitoringSectionHtml(report, fetchedFocusData);
+      }
+    });
+
+    void fetchInterviewVerificationEvents(report.id).then((res) => {
+      if (!res?.success) return;
+      fetchedVerificationData = res;
+      report.verificationEvents = res.events;
+      report.verificationSummary = res.summary;
+      const mount = container.querySelector('#candidate-verification-report-mount');
+      if (mount) {
+        mount.innerHTML = renderCandidateVerificationSectionHtml(report, fetchedVerificationData);
       }
     });
   }
