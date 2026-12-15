@@ -186,6 +186,33 @@ class DemoFocusEventCreateRequest(BaseModel):
     attemptNumber: int = Field(default=1, ge=1, le=500)
 
 
+class VerificationEventCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    interviewId: str = Field(..., min_length=3, max_length=64)
+    eventType: str = Field(..., min_length=4, max_length=48)
+    clientEventKey: str = Field(..., min_length=4, max_length=128)
+    attemptNumber: int = Field(default=1, ge=1, le=500)
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    durationSec: Optional[int] = Field(default=None, ge=0, le=86400)
+    signalSummary: Optional[str] = Field(default=None, max_length=240)
+
+
+class DemoVerificationEventCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    interviewId: Optional[str] = Field(default=None, max_length=64)
+    eventType: str = Field(..., min_length=4, max_length=48)
+    clientEventKey: str = Field(..., min_length=4, max_length=128)
+    attemptNumber: int = Field(default=1, ge=1, le=500)
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    durationSec: Optional[int] = Field(default=None, ge=0, le=86400)
+    signalSummary: Optional[str] = Field(default=None, max_length=240)
+
+
+class VerificationEventCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+
 # ==================== Root & Health Checks ====================
 
 @app.get("/")
@@ -1303,10 +1330,16 @@ def get_interviews(
 
     interviews = db.list_interviews(target_user)
     grouped_focus = db.get_focus_events_grouped_by_interview(target_user)
+    grouped_verification = db.get_verification_events_grouped_by_interview(target_user)
     for inv in interviews:
-        ev_list = grouped_focus.get(inv.get("id"), [])
+        inv_id = inv.get("id")
+        ev_list = grouped_focus.get(inv_id, [])
         inv["focusEvents"] = ev_list
         inv["focusSummary"] = db.summarize_focus_events(ev_list)
+        ver_list = grouped_verification.get(inv_id, [])
+        inv["verificationEvents"] = ver_list
+        if ver_list:
+            inv["verificationSummary"] = db.summarize_verification_events(ver_list)
     return {"success": True, "interviews": interviews}
 
 
@@ -1481,6 +1514,11 @@ def create_interview_session(
     interview_data["focusEvents"] = focus_events
     interview_data["focusSummary"] = db.summarize_focus_events(focus_events)
 
+    verification_events = db.get_verification_events_for_interview(inv_id, user_id=user_id, session_type="interview")
+    if verification_events:
+        interview_data["verificationEvents"] = verification_events
+        interview_data["verificationSummary"] = db.summarize_verification_events(verification_events)
+
     saved = db.save_interview(interview_data, enforced_user_id=user_id)
     return {
         "success": True,
@@ -1566,9 +1604,16 @@ def get_single_interview(
     focus_events = db.get_focus_events_for_interview(interview_id, user_id=inv.get("user_id"))
     inv["focusEvents"] = focus_events
     inv["focusSummary"] = db.summarize_focus_events(focus_events)
+    ver_events = db.get_verification_events_for_interview(interview_id, user_id=inv.get("user_id"), session_type="interview")
+    if ver_events:
+        inv["verificationEvents"] = ver_events
+        inv["verificationSummary"] = db.summarize_verification_events(ver_events)
     if isinstance(inv.get("report"), dict):
         inv["report"]["focusEvents"] = focus_events
         inv["report"]["focusSummary"] = inv["focusSummary"]
+        if ver_events:
+            inv["report"]["verificationEvents"] = ver_events
+            inv["report"]["verificationSummary"] = inv["verificationSummary"]
 
     return {"success": True, "interview": inv}
 
@@ -1783,6 +1828,7 @@ def complete_free_demo_session(
     target_status = req.status if (req and req.status) else "completed"
     session = db.complete_demo_session(demo_session_id, status_val=target_status)
     events = db.get_focus_events_for_interview(demo_session_id, session_type="demo")
+    ver_events = db.get_verification_events_for_interview(demo_session_id, session_type="demo")
     return {
         "success": True,
         "demoSession": {
@@ -1793,6 +1839,8 @@ def complete_free_demo_session(
         },
         "events": events,
         "summary": db.summarize_focus_events(events),
+        "verificationEvents": ver_events,
+        "verificationSummary": db.summarize_verification_events(ver_events) if ver_events else None,
     }
 
 
@@ -1932,6 +1980,203 @@ def get_demo_focus_events(
         "demoSessionId": demo_session_id,
         "events": events,
         "summary": db.summarize_focus_events(events),
+    }
+
+
+# ==================== Candidate Presence & Speaker Verification Endpoints ====================
+
+def _validate_privacy_safe_verification_payload(event_type: str, signal_summary: Optional[str]) -> str:
+    normalized_type = str(event_type or "").strip().upper()
+    if normalized_type not in db.ALLOWED_VERIFICATION_EVENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid verification eventType. Allowed values: {', '.join(db.ALLOWED_VERIFICATION_EVENT_TYPES)}."
+        )
+    if signal_summary:
+        lower = signal_summary.lower()
+        if "data:image/" in lower or "data:audio/" in lower or "data:video/" in lower:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Raw media or biometric payloads are forbidden in candidate verification events."
+            )
+    return normalized_type
+
+
+@app.post("/api/interviews/verification-events", status_code=status.HTTP_201_CREATED)
+def record_interview_verification_event(
+    req: VerificationEventCreateRequest,
+    current_user: Dict[str, Any] = Depends(sec.get_current_user),
+):
+    """Records a structured candidate presence/voice verification observation for a regular interview."""
+    user_id = current_user["id"]
+    clean_interview_id = req.interviewId.strip()
+    if clean_interview_id.startswith("demo_") or db.demo_session_exists(clean_interview_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo sessions must use the dedicated Free Demo verification endpoints."
+        )
+    normalized_type = _validate_privacy_safe_verification_payload(req.eventType, req.signalSummary)
+    owner_id = db.check_interview_focus_access(clean_interview_id, current_user)
+    if owner_id is not None and owner_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You cannot record verification events on another user's interview session."
+        )
+
+    event_row = db.record_verification_event(
+        user_id=user_id,
+        interview_id=clean_interview_id,
+        event_type=normalized_type,
+        client_event_key=req.clientEventKey,
+        attempt_number=req.attemptNumber,
+        session_type="interview",
+        owner_scope_key=user_id,
+        confidence=req.confidence,
+        duration_sec=req.durationSec,
+        signal_summary=req.signalSummary,
+    )
+    return {"success": True, "event": event_row}
+
+
+@app.put("/api/interviews/verification-events/{event_id}/complete")
+def complete_interview_verification_event(
+    event_id: str,
+    req: Optional[VerificationEventCompleteRequest] = None,
+    current_user: Dict[str, Any] = Depends(sec.get_current_user),
+):
+    existing = db.get_verification_event_by_id(event_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Verification event not found.")
+    if existing.get("session_type") == "demo":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo verification events cannot be modified via regular interview endpoints."
+        )
+    if existing.get("user_id") != current_user["id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You cannot modify another user's verification event."
+        )
+    updated = db.complete_verification_event(
+        event_id=event_id,
+        owner_scope_key=current_user["id"],
+        session_type="interview",
+        confidence=req.confidence if req else None,
+    )
+    return {"success": True, "event": updated}
+
+
+@app.get("/api/interviews/{interview_id}/verification-events")
+def get_interview_verification_events(
+    interview_id: str,
+    current_user: Dict[str, Any] = Depends(sec.get_current_user),
+):
+    if interview_id.startswith("demo_") or db.demo_session_exists(interview_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo verification events are isolated from regular interview endpoints."
+        )
+    owner_id = db.check_interview_focus_access(interview_id, current_user)
+    caller_role = current_user.get("role")
+    if owner_id is not None and owner_id != current_user["id"] and caller_role not in ("Administrator", "Mentor"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You cannot view another candidate's verification events."
+        )
+    target_user = owner_id if owner_id else current_user["id"]
+    events = db.get_verification_events_for_interview(interview_id, user_id=target_user, session_type="interview")
+    return {
+        "success": True,
+        "interviewId": interview_id,
+        "events": events,
+        "summary": db.summarize_verification_events(events),
+    }
+
+
+@app.post("/api/demo/sessions/{demo_session_id}/verification-events", status_code=status.HTTP_201_CREATED)
+def record_demo_verification_event(
+    demo_session_id: str,
+    req: DemoVerificationEventCreateRequest,
+    x_demo_session_token: Optional[str] = Header(default=None, alias="X-Demo-Session-Token"),
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+):
+    session = _require_verified_demo_session(
+        demo_session_id,
+        x_demo_session_token,
+        caller_user=current_user,
+        require_active=True,
+    )
+    if req.interviewId and req.interviewId.strip() != demo_session_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="interviewId payload mismatch with demo session URL."
+        )
+    normalized_type = _validate_privacy_safe_verification_payload(req.eventType, req.signalSummary)
+    event_row = db.record_verification_event(
+        user_id=session.get("user_id"),
+        interview_id=demo_session_id,
+        event_type=normalized_type,
+        client_event_key=req.clientEventKey,
+        attempt_number=req.attemptNumber or int(session.get("attempt_number") or 1),
+        session_type="demo",
+        owner_scope_key=f"demo:{demo_session_id}",
+        confidence=req.confidence,
+        duration_sec=req.durationSec,
+        signal_summary=req.signalSummary,
+    )
+    return {"success": True, "event": event_row}
+
+
+@app.put("/api/demo/sessions/{demo_session_id}/verification-events/{event_id}/complete")
+def complete_demo_verification_event(
+    demo_session_id: str,
+    event_id: str,
+    req: Optional[VerificationEventCompleteRequest] = None,
+    x_demo_session_token: Optional[str] = Header(default=None, alias="X-Demo-Session-Token"),
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+):
+    _require_verified_demo_session(
+        demo_session_id,
+        x_demo_session_token,
+        caller_user=current_user,
+        require_active=True,
+    )
+    scope_key = f"demo:{demo_session_id}"
+    existing = db.get_verification_event_by_id(event_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo verification event not found.")
+    if existing.get("session_type") != "demo" or existing.get("interview_id") != demo_session_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Verification event does not belong to this Free Demo session."
+        )
+    updated = db.complete_verification_event(
+        event_id=event_id,
+        owner_scope_key=scope_key,
+        session_type="demo",
+        confidence=req.confidence if req else None,
+    )
+    return {"success": True, "event": updated}
+
+
+@app.get("/api/demo/sessions/{demo_session_id}/verification-events")
+def get_demo_verification_events(
+    demo_session_id: str,
+    x_demo_session_token: Optional[str] = Header(default=None, alias="X-Demo-Session-Token"),
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+):
+    _require_verified_demo_session(
+        demo_session_id,
+        x_demo_session_token,
+        caller_user=current_user,
+        require_active=True,
+    )
+    events = db.get_verification_events_for_interview(demo_session_id, session_type="demo")
+    return {
+        "success": True,
+        "demoSessionId": demo_session_id,
+        "events": events,
+        "summary": db.summarize_verification_events(events),
     }
 
 
