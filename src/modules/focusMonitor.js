@@ -1,6 +1,7 @@
 import { API_BASE, getAuthHeaders } from './auth.js';
 
 export const STORAGE_ACTIVE_RECOVERY_PREFIX = 'ai_interview_active_recovery_v1_';
+export const STORAGE_ACTIVE_DEMO_RECOVERY_KEY = 'ai_interview_active_demo_recovery_v1';
 export const STORAGE_FOCUS_QUEUE_PREFIX = 'ai_interview_focus_queue_v1_';
 
 function defaultGetStorage(kind = 'sessionStorage') {
@@ -174,6 +175,180 @@ export function loadActiveInterviewState(userId, storage = defaultGetStorage('lo
       state: null,
       error: 'Saved active interview state was corrupted and could not be restored.'
     };
+  }
+}
+
+// ==================== Free Demo Session & Recovery Persistence ====================
+
+export function saveActiveDemoState(snapshot, storage = defaultGetStorage('localStorage')) {
+  try {
+    if (!storage || typeof storage.setItem !== 'function' || !snapshot || !snapshot.demoSessionId) {
+      return false;
+    }
+    const payload = {
+      version: 1,
+      phase: 'interview',
+      demoSessionId: String(snapshot.demoSessionId),
+      demoToken: snapshot.demoToken ? String(snapshot.demoToken) : null,
+      interviewer: snapshot.interviewer || null,
+      currentQIndex: Math.max(0, Number(snapshot.currentQIndex) || 0),
+      roundAnswers: Array.isArray(snapshot.roundAnswers) ? snapshot.roundAnswers : [],
+      answerMode: snapshot.answerMode || 'auto',
+      remainingSeconds: Math.max(0, Number(snapshot.remainingSeconds) || 0),
+      liveTranscript: String(snapshot.liveTranscript || ''),
+      liveRawTranscript: String(snapshot.liveRawTranscript || ''),
+      manualAnswerBuffer: String(snapshot.manualAnswerBuffer || ''),
+      focusWarningCount: Math.max(0, Number(snapshot.focusWarningCount) || 0),
+      focusEvents: Array.isArray(snapshot.focusEvents) ? snapshot.focusEvents : [],
+      pendingWarningEvent: snapshot.pendingWarningEvent || null,
+      savedAt: new Date().toISOString()
+    };
+    storage.setItem(STORAGE_ACTIVE_DEMO_RECOVERY_KEY, JSON.stringify(payload));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearActiveDemoState(storage = defaultGetStorage('localStorage')) {
+  try {
+    if (!storage || typeof storage.removeItem !== 'function') return false;
+    storage.removeItem(STORAGE_ACTIVE_DEMO_RECOVERY_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadActiveDemoState(storage = defaultGetStorage('localStorage')) {
+  if (!storage || typeof storage.getItem !== 'function') {
+    return { found: false, corrupt: false, state: null, error: null };
+  }
+  let raw = null;
+  try {
+    raw = storage.getItem(STORAGE_ACTIVE_DEMO_RECOVERY_KEY);
+  } catch (err) {
+    return { found: false, corrupt: true, state: null, error: err?.message || 'Demo recovery read failed.' };
+  }
+  if (!raw) {
+    return { found: false, corrupt: false, state: null, error: null };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    const isValid = parsed
+      && typeof parsed === 'object'
+      && parsed.phase === 'interview'
+      && typeof parsed.demoSessionId === 'string'
+      && parsed.demoSessionId.trim().length > 0;
+    if (!isValid) {
+      clearActiveDemoState(storage);
+      return {
+        found: false,
+        corrupt: true,
+        state: null,
+        error: 'Saved active demo session was incomplete or could not be verified.'
+      };
+    }
+    return { found: true, corrupt: false, state: parsed, error: null };
+  } catch {
+    clearActiveDemoState(storage);
+    return {
+      found: false,
+      corrupt: true,
+      state: null,
+      error: 'Saved active demo session was corrupted and could not be restored.'
+    };
+  }
+}
+
+export async function createDemoSessionBackend({
+  interviewerId = null,
+  attemptNumber = 1,
+  apiBase = API_BASE,
+  fetchFn = globalThis?.fetch,
+  getHeaders = null
+} = {}) {
+  const fallbackId = `demo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  if (typeof fetchFn !== 'function') {
+    return { persisted: false, demoSessionId: fallbackId, demoToken: null };
+  }
+  try {
+    const res = await fetchFn(`${apiBase}/demo/sessions`, {
+      method: 'POST',
+      headers: resolveHeaders(getHeaders),
+      body: JSON.stringify({
+        interviewerId: interviewerId || null,
+        attemptNumber: Math.max(1, Number(attemptNumber) || 1)
+      })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data?.success && data?.demoSessionId && data?.demoToken) {
+      return {
+        persisted: true,
+        demoSessionId: data.demoSessionId,
+        demoToken: data.demoToken
+      };
+    }
+  } catch {
+    // Offline/guest resilience fallback
+  }
+  return { persisted: false, demoSessionId: fallbackId, demoToken: null };
+}
+
+export async function completeDemoSessionBackend(demoSessionId, demoToken, {
+  status = 'completed',
+  apiBase = API_BASE,
+  fetchFn = globalThis?.fetch
+} = {}) {
+  if (!demoSessionId || !demoToken || typeof fetchFn !== 'function') {
+    return { success: false, events: [], summary: null };
+  }
+  try {
+    const res = await fetchFn(`${apiBase}/demo/sessions/${encodeURIComponent(demoSessionId)}/complete`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Demo-Session-Token': demoToken
+      },
+      body: JSON.stringify({ status })
+    });
+    if (!res.ok) return { success: false, events: [], summary: null };
+    const data = await res.json();
+    return {
+      success: Boolean(data?.success),
+      events: Array.isArray(data?.events) ? data.events : [],
+      summary: data?.summary || null
+    };
+  } catch {
+    return { success: false, events: [], summary: null };
+  }
+}
+
+export async function fetchDemoFocusEvents(demoSessionId, demoToken, {
+  apiBase = API_BASE,
+  fetchFn = globalThis?.fetch
+} = {}) {
+  if (!demoSessionId || !demoToken || typeof fetchFn !== 'function') {
+    return { success: false, events: [], summary: null };
+  }
+  try {
+    const res = await fetchFn(`${apiBase}/demo/sessions/${encodeURIComponent(demoSessionId)}/focus-events`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Demo-Session-Token': demoToken
+      }
+    });
+    if (!res.ok) return { success: false, events: [], summary: null };
+    const data = await res.json();
+    return {
+      success: Boolean(data?.success),
+      events: Array.isArray(data?.events) ? data.events : [],
+      summary: data?.summary || null
+    };
+  } catch {
+    return { success: false, events: [], summary: null };
   }
 }
 
@@ -359,6 +534,7 @@ export function renderFocusMonitoringSectionHtml(report, fetchedFocus = null) {
                 <th>#</th>
                 <th>Event Type</th>
                 <th>Detected At</th>
+                <th>Returned At</th>
                 <th>Duration Away</th>
                 <th>Acknowledgement</th>
               </tr>
@@ -366,19 +542,24 @@ export function renderFocusMonitoringSectionHtml(report, fetchedFocus = null) {
             <tbody>
               ${lossEvents.map((ev, idx) => {
                 const ts = ev.event_timestamp ? new Date(ev.event_timestamp).toLocaleString() : 'Recorded';
+                const retTs = ev.return_timestamp ? new Date(ev.return_timestamp).toLocaleString() : '—';
                 const durText = ev.return_timestamp
                   ? formatFocusDuration(ev.duration_away_sec)
                   : 'Incomplete / No Return';
                 const ackText = ev.acknowledged ? 'Acknowledged' : 'Pending';
+                const ackTime = ev.acknowledged && ev.acknowledged_at
+                  ? new Date(ev.acknowledged_at).toLocaleTimeString()
+                  : '';
                 return `
                   <tr>
                     <td>${escapeFocusHtml(ev.event_sequence ?? idx + 1)}</td>
                     <td>${escapeFocusHtml(formatFocusEventTypeLabel(ev.event_type))}</td>
                     <td>${escapeFocusHtml(ts)}</td>
+                    <td>${escapeFocusHtml(retTs)}</td>
                     <td>${escapeFocusHtml(durText)}</td>
                     <td>
                       <span class="iq-focus-ack-pill ${ev.acknowledged ? 'is-ack' : 'is-pending'}">
-                        ${ackText}
+                        ${ackText}${ackTime ? ` • ${escapeFocusHtml(ackTime)}` : ''}
                       </span>
                     </td>
                   </tr>
@@ -402,8 +583,11 @@ export function createFocusMonitor({
   interviewId,
   attemptNumber = 1,
   userId = 'anonymous',
+  sessionMode = 'interview', // 'interview' | 'demo'
+  demoToken = null,
   initialCount = 0,
   initialEvents = [],
+  initialPendingEvent = null,
   apiBase = API_BASE,
   fetchFn = globalThis?.fetch,
   getHeaders = null,
@@ -429,8 +613,47 @@ export function createFocusMonitor({
   let wasFullscreen = Boolean(getFullscreenElement(documentRef));
   let warningModalEl = null;
   let endConfirmModalEl = null;
-  let currentWarningEvent = null;
+  let currentWarningEvent = initialPendingEvent ? { ...initialPendingEvent } : null;
   let ackInProgress = false;
+
+  const isDemoMode = sessionMode === 'demo';
+  const queueOwnerKey = isDemoMode ? `demo_${String(interviewId || 'guest')}` : userId;
+
+  function setSessionCredentials({ nextInterviewId, nextDemoToken } = {}) {
+    if (nextInterviewId) interviewId = nextInterviewId;
+    if (nextDemoToken !== undefined) demoToken = nextDemoToken;
+    if (active && (!isDemoMode || demoToken)) {
+      void flushPendingOperations();
+    }
+  }
+
+  function getPostEndpoint() {
+    return isDemoMode
+      ? `${apiBase}/demo/sessions/${encodeURIComponent(interviewId)}/focus-events`
+      : `${apiBase}/interviews/focus-events`;
+  }
+
+  function getReturnEndpoint(idPart) {
+    return isDemoMode
+      ? `${apiBase}/demo/sessions/${encodeURIComponent(interviewId)}/focus-events/${encodeURIComponent(idPart)}/return`
+      : `${apiBase}/interviews/focus-events/${encodeURIComponent(idPart)}/return`;
+  }
+
+  function getAckEndpoint(idPart) {
+    return isDemoMode
+      ? `${apiBase}/demo/sessions/${encodeURIComponent(interviewId)}/focus-events/${encodeURIComponent(idPart)}/acknowledge`
+      : `${apiBase}/interviews/focus-events/${encodeURIComponent(idPart)}/acknowledge`;
+  }
+
+  function getScopedHeaders() {
+    const base = isDemoMode
+      ? { 'Content-Type': 'application/json' }
+      : resolveHeaders(getHeaders);
+    if (isDemoMode && demoToken) {
+      return { ...base, 'X-Demo-Session-Token': demoToken };
+    }
+    return base;
+  }
 
   const DEBOUNCE_WINDOW_MS = 350;
   const BLUR_GRACE_MS = 120;
@@ -444,18 +667,22 @@ export function createFocusMonitor({
   }
 
   function enqueuePendingOp(op) {
-    const queue = readPendingQueue(userId, storage);
+    const queue = readPendingQueue(queueOwnerKey, storage);
     queue.push({ ...op, queuedAt: nowFn() });
-    writePendingQueue(userId, queue, storage);
+    writePendingQueue(queueOwnerKey, queue, storage);
   }
 
   async function syncPostEvent(payload) {
     if (typeof fetchFn !== 'function') return null;
+    if (isDemoMode && !demoToken) {
+      enqueuePendingOp({ kind: 'create', payload });
+      return null;
+    }
     try {
-      const res = await fetchFn(`${apiBase}/interviews/focus-events`, {
+      const res = await fetchFn(getPostEndpoint(), {
         method: 'POST',
-        headers: resolveHeaders(getHeaders),
-        body: JSON.stringify(payload)
+        headers: getScopedHeaders(),
+        body: JSON.stringify({ ...payload, interviewId: String(interviewId) })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -468,11 +695,20 @@ export function createFocusMonitor({
 
   async function syncReturnEvent(eventRecord) {
     if (typeof fetchFn !== 'function' || !eventRecord) return null;
+    if (isDemoMode && !demoToken) {
+      enqueuePendingOp({
+        kind: 'return',
+        eventId: eventRecord.event_id || eventRecord.id || null,
+        interviewId: String(interviewId),
+        clientEventKey: eventRecord.client_event_key
+      });
+      return null;
+    }
     const idPart = eventRecord.event_id || eventRecord.id || 'pending';
     try {
-      const res = await fetchFn(`${apiBase}/interviews/focus-events/${encodeURIComponent(idPart)}/return`, {
+      const res = await fetchFn(getReturnEndpoint(idPart), {
         method: 'PUT',
-        headers: resolveHeaders(getHeaders),
+        headers: getScopedHeaders(),
         body: JSON.stringify({
           interviewId: String(interviewId),
           clientEventKey: eventRecord.client_event_key
@@ -494,6 +730,14 @@ export function createFocusMonitor({
 
   async function syncAcknowledgeEvent(eventRecord) {
     if (typeof fetchFn !== 'function' || !eventRecord) return null;
+    if (isDemoMode && !demoToken) {
+      enqueuePendingOp({
+        kind: 'acknowledge_by_key',
+        interviewId: String(interviewId),
+        clientEventKey: eventRecord.client_event_key
+      });
+      return null;
+    }
     const idPart = eventRecord.event_id || eventRecord.id;
     if (!idPart) {
       enqueuePendingOp({
@@ -504,9 +748,9 @@ export function createFocusMonitor({
       return null;
     }
     try {
-      const res = await fetchFn(`${apiBase}/interviews/focus-events/${encodeURIComponent(idPart)}/acknowledge`, {
+      const res = await fetchFn(getAckEndpoint(idPart), {
         method: 'PUT',
-        headers: resolveHeaders(getHeaders),
+        headers: getScopedHeaders(),
         body: JSON.stringify({ interviewId: String(interviewId) })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -520,7 +764,8 @@ export function createFocusMonitor({
 
   async function flushPendingOperations() {
     if (typeof fetchFn !== 'function') return;
-    const queue = readPendingQueue(userId, storage);
+    if (isDemoMode && !demoToken) return;
+    const queue = readPendingQueue(queueOwnerKey, storage);
     if (!queue.length) return;
     const remaining = [];
     const resolvedIdsByKey = new Map();
@@ -528,10 +773,11 @@ export function createFocusMonitor({
     for (const item of queue) {
       try {
         if (item.kind === 'create') {
-          const res = await fetchFn(`${apiBase}/interviews/focus-events`, {
+          const payloadToSend = { ...item.payload, interviewId: String(interviewId) };
+          const res = await fetchFn(getPostEndpoint(), {
             method: 'POST',
-            headers: resolveHeaders(getHeaders),
-            body: JSON.stringify(item.payload)
+            headers: getScopedHeaders(),
+            body: JSON.stringify(payloadToSend)
           });
           if (!res.ok) {
             remaining.push(item);
@@ -543,11 +789,11 @@ export function createFocusMonitor({
           }
         } else if (item.kind === 'return') {
           const id = item.eventId || resolvedIdsByKey.get(item.clientEventKey) || 'pending';
-          const res = await fetchFn(`${apiBase}/interviews/focus-events/${encodeURIComponent(id)}/return`, {
+          const res = await fetchFn(getReturnEndpoint(id), {
             method: 'PUT',
-            headers: resolveHeaders(getHeaders),
+            headers: getScopedHeaders(),
             body: JSON.stringify({
-              interviewId: item.interviewId,
+              interviewId: String(interviewId),
               clientEventKey: item.clientEventKey
             })
           });
@@ -558,10 +804,10 @@ export function createFocusMonitor({
             remaining.push(item);
             continue;
           }
-          const res = await fetchFn(`${apiBase}/interviews/focus-events/${encodeURIComponent(id)}/acknowledge`, {
+          const res = await fetchFn(getAckEndpoint(id), {
             method: 'PUT',
-            headers: resolveHeaders(getHeaders),
-            body: JSON.stringify({ interviewId: item.interviewId })
+            headers: getScopedHeaders(),
+            body: JSON.stringify({ interviewId: String(interviewId) })
           });
           if (!res.ok) remaining.push(item);
         }
@@ -570,7 +816,7 @@ export function createFocusMonitor({
       }
     }
 
-    writePendingQueue(userId, remaining, storage);
+    writePendingQueue(queueOwnerKey, remaining, storage);
   }
 
   function mergeEventIntoHistory(eventObj) {
@@ -857,6 +1103,9 @@ export function createFocusMonitor({
       windowRef.addEventListener('beforeunload', handleBeforeUnload);
       windowRef.addEventListener('online', flushPendingOperations);
     }
+    if (currentWarningEvent && !currentWarningEvent.acknowledged) {
+      renderWarningModal(currentWarningEvent);
+    }
     void flushPendingOperations();
   }
 
@@ -890,8 +1139,23 @@ export function createFocusMonitor({
     endConfirmModalEl = null;
   }
 
-  function openEndConfirmationModal({ answeredCount = 0, totalQuestions = 1, onConfirmEnd, onCancelEnd } = {}) {
+  function openEndConfirmationModal({
+    answeredCount = 0,
+    totalQuestions = 1,
+    badgeLabel = 'End Active Interview?',
+    titleLabel = 'End Interview Session Early?',
+    confirmLabel = 'Confirm End Interview',
+    onConfirmEnd,
+    onCancelEnd
+  } = {}) {
     if (!documentRef || !documentRef.createElement || !active || destroyed) return;
+    if (warningModalEl) {
+      const ackBtn = warningModalEl.querySelector('#iq-focus-ack-continue-btn');
+      if (ackBtn && typeof ackBtn.focus === 'function') {
+        try { ackBtn.focus(); } catch { /* ignore */ }
+      }
+      return;
+    }
     if (endConfirmModalEl) return;
     const mountParent = hostContainer || documentRef.body;
     if (!mountParent) return;
@@ -907,9 +1171,9 @@ export function createFocusMonitor({
       <div class="iq-focus-modal iq-focus-end-modal">
         <div class="iq-focus-modal-badge-row">
           <span class="iq-focus-modal-icon" aria-hidden="true">🛑</span>
-          <span class="iq-focus-modal-pill">End Active Interview?</span>
+          <span class="iq-focus-modal-pill">${escapeFocusHtml(badgeLabel)}</span>
         </div>
-        <h2 id="iq-end-confirm-title" class="iq-focus-modal-title">End Interview Session Early?</h2>
+        <h2 id="iq-end-confirm-title" class="iq-focus-modal-title">${escapeFocusHtml(titleLabel)}</h2>
         <p class="iq-focus-modal-desc">
           You have answered <strong>${answeredCount}</strong> of <strong>${totalQuestions}</strong> question${totalQuestions === 1 ? '' : 's'}.
           ${answeredCount > 0
@@ -918,7 +1182,7 @@ export function createFocusMonitor({
         </p>
         <div class="iq-focus-modal-actions">
           <button type="button" class="btn btn-secondary" id="iq-end-cancel-btn">Cancel</button>
-          <button type="button" class="btn btn-danger" id="iq-end-confirm-btn">Confirm End Interview</button>
+          <button type="button" class="btn btn-danger" id="iq-end-confirm-btn">${escapeFocusHtml(confirmLabel)}</button>
         </div>
       </div>
     `;
@@ -953,6 +1217,7 @@ export function createFocusMonitor({
   return {
     start,
     stop,
+    setSessionCredentials,
     suppressTemporarily,
     flushPendingOperations,
     openEndConfirmationModal,
@@ -970,6 +1235,7 @@ export function createFocusMonitor({
       hasOpenEndConfirm: Boolean(endConfirmModalEl),
       wasFullscreen,
       awayIncident: awayIncident ? { ...awayIncident } : null,
+      pendingWarningEvent: currentWarningEvent && !currentWarningEvent.acknowledged ? { ...currentWarningEvent } : null,
       focusEvents: [...focusEvents]
     })
   };

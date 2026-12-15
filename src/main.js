@@ -10,7 +10,12 @@ import { renderDemoInterview } from './modules/demoInterview.js';
 import { renderAppLayout } from './modules/appLayout.js';
 import { interviewStore } from './modules/auth.js';
 import { clearDashboardAnalyticsCache } from './modules/dashboardData.js';
-import { loadActiveInterviewState, clearActiveInterviewState } from './modules/focusMonitor.js';
+import {
+  loadActiveInterviewState,
+  clearActiveInterviewState,
+  loadActiveDemoState,
+  clearActiveDemoState
+} from './modules/focusMonitor.js';
 
 // Application State: If no user is logged in, show the landing first page
 let initialUser = authState.getCurrentUser();
@@ -26,11 +31,15 @@ const initialRecovery = initialUser
   ? loadActiveInterviewState(initialUser.id)
   : { found: false, corrupt: false, state: null, error: null };
 
+const initialDemoRecovery = (!initialRecovery.found)
+  ? loadActiveDemoState()
+  : { found: false, corrupt: false, state: null, error: null };
+
 const state = {
   currentUser: initialUser,
-  currentView: initialUser
-    ? (initialRecovery.found ? 'active_interview' : 'dashboard')
-    : 'landing', // 'landing' | 'demo' | 'dashboard' | 'setup' | 'active_interview' | 'feedback_report'
+  currentView: initialRecovery.found
+    ? 'active_interview'
+    : (initialDemoRecovery.found ? 'demo' : (initialUser ? 'dashboard' : 'landing')), // 'landing' | 'demo' | 'dashboard' | 'setup' | 'active_interview' | 'feedback_report'
   activeNavTab: 'dashboard', // 'dashboard' | 'start_interview' | 'my_interviews' | 'practice_learn' | 'my_progress'
   activeSetupConfig: initialRecovery.found
     ? {
@@ -40,8 +49,15 @@ const state = {
       }
     : null,
   activeReport: null,
-  recoveryError: initialRecovery.corrupt ? initialRecovery.error : null
+  isDemoActive: Boolean(initialDemoRecovery.found),
+  demoRecoveryState: initialDemoRecovery.found ? initialDemoRecovery.state : null,
+  recoveryError: (initialRecovery.corrupt ? initialRecovery.error : null)
+    || (initialDemoRecovery.corrupt ? initialDemoRecovery.error : null)
 };
+
+function isNavigationLocked() {
+  return state.currentView === 'active_interview' || (state.currentView === 'demo' && state.isDemoActive);
+}
 
 function showActiveInterviewNavBlockedNotice(message = 'Navigation is locked during an active interview. Use End Interview to finish or exit.') {
   let banner = document.getElementById('iq-nav-lock-banner');
@@ -110,6 +126,10 @@ function updateHeader() {
     `;
     userSection.querySelector('#btn-theme-toggle').addEventListener('click', toggleTheme);
     userSection.querySelector('#btn-header-login').addEventListener('click', () => {
+      if (isNavigationLocked()) {
+        showActiveInterviewNavBlockedNotice('Navigation is locked during an active interview or demo. Use End Interview / End Demo to finish or exit.');
+        return;
+      }
       renderAuthModal('login', (u) => { 
         state.currentUser = u; 
         state.currentView = 'dashboard';
@@ -118,6 +138,10 @@ function updateHeader() {
       });
     });
     userSection.querySelector('#btn-header-register').addEventListener('click', () => {
+      if (isNavigationLocked()) {
+        showActiveInterviewNavBlockedNotice('Navigation is locked during an active interview or demo. Use End Interview / End Demo to finish or exit.');
+        return;
+      }
       renderAuthModal('signup', (u) => { 
         state.currentUser = u; 
         state.currentView = 'dashboard';
@@ -185,9 +209,9 @@ function updateHeader() {
 
   if (editProfileBtn) {
     editProfileBtn.addEventListener('click', () => {
-      if (state.currentView === 'active_interview') {
+      if (isNavigationLocked()) {
         dropdownMenu.style.display = 'none';
-        showActiveInterviewNavBlockedNotice('Navigation is locked during an active interview. Use End Interview to finish or leave.');
+        showActiveInterviewNavBlockedNotice('Navigation is locked during an active interview or demo. Use End Interview / End Demo to finish or exit.');
         return;
       }
       dropdownMenu.style.display = 'none';
@@ -200,9 +224,9 @@ function updateHeader() {
 
   if (logoutBtn) {
     logoutBtn.addEventListener('click', () => {
-      if (state.currentView === 'active_interview') {
+      if (isNavigationLocked()) {
         dropdownMenu.style.display = 'none';
-        showActiveInterviewNavBlockedNotice('Sign out is disabled during an active interview. Use End Interview to finish or leave.');
+        showActiveInterviewNavBlockedNotice('Sign out is disabled during an active interview or demo. Use End Interview / End Demo to finish or exit.');
         return;
       }
       clearActiveInterviewState(state.currentUser?.id);
@@ -857,6 +881,10 @@ export function renderApp() {
       appContainer,
       // onSignUp: open the signup modal
       () => {
+        state.isDemoActive = false;
+        state.demoRecoveryState = null;
+        clearActiveDemoState();
+        removeActiveInterviewNavBlockedNotice();
         renderAuthModal('signup', (u) => {
           state.currentUser = u;
           state.currentView = 'dashboard';
@@ -866,8 +894,26 @@ export function renderApp() {
       },
       // onGoHome: return to landing
       () => {
-        state.currentView = 'landing';
+        state.isDemoActive = false;
+        state.demoRecoveryState = null;
+        clearActiveDemoState();
+        removeActiveInterviewNavBlockedNotice();
+        state.currentView = state.currentUser ? 'dashboard' : 'landing';
         renderApp();
+      },
+      {
+        _recoveryState: state.demoRecoveryState,
+        onPhaseChange: (newPhase) => {
+          state.isDemoActive = newPhase === 'interview';
+          if (newPhase === 'interview') {
+            try {
+              window.history.pushState({ interviewiqActiveGuard: true }, '');
+            } catch {}
+          } else {
+            state.demoRecoveryState = null;
+            removeActiveInterviewNavBlockedNotice();
+          }
+        }
       }
     );
     return;
@@ -976,8 +1022,8 @@ export function renderApp() {
 // Global Nav Handlers
 brandLink.addEventListener('click', (e) => {
   e.preventDefault();
-  if (state.currentView === 'active_interview') {
-    showActiveInterviewNavBlockedNotice('Navigation is locked during an active interview. Use End Interview to finish or leave.');
+  if (isNavigationLocked()) {
+    showActiveInterviewNavBlockedNotice('Navigation is locked during an active interview or demo. Use End Interview / End Demo to finish or leave.');
     return;
   }
   document.body.classList.remove('interview-no-scroll', 'logged-in-app');
@@ -988,21 +1034,27 @@ brandLink.addEventListener('click', (e) => {
 });
 
 window.addEventListener('popstate', () => {
-  if (state.currentView === 'active_interview') {
+  if (isNavigationLocked()) {
     try {
       window.history.pushState({ interviewiqActiveGuard: true }, '');
     } catch {}
-    showActiveInterviewNavBlockedNotice('Browser back navigation is disabled during an active interview. Use End Interview to finish or leave.');
+    showActiveInterviewNavBlockedNotice('Browser back navigation is disabled during an active interview or demo. Use End Interview / End Demo to finish or leave.');
   }
 });
 
 // Initial boot
-if (state.currentView === 'active_interview') {
+if (isNavigationLocked()) {
   try {
     window.history.pushState({ interviewiqActiveGuard: true }, '');
   } catch {}
 }
 renderApp();
+
+if (state.recoveryError && !state.currentUser && state.currentView === 'landing') {
+  const msg = state.recoveryError;
+  state.recoveryError = null;
+  showActiveInterviewNavBlockedNotice(`Previous session could not be restored: ${msg}`);
+}
 
 // Sync logged-in user profile from MySQL on startup
 if (state.currentUser) {

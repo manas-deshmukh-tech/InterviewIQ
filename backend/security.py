@@ -302,6 +302,21 @@ async def get_current_user(
     return sanitized
 
 
+async def get_optional_current_user(
+    auth: Optional[HTTPAuthorizationCredentials] = Security(security_bearer)
+) -> Optional[Dict[str, Any]]:
+    """
+    Optional authentication dependency for public endpoints (such as Free Demo)
+    that attribute sessions to the logged-in user when present, or None for guests.
+    """
+    if not auth or not auth.credentials:
+        return None
+    try:
+        return await get_current_user(auth)
+    except HTTPException:
+        return None
+
+
 def require_roles(allowed_roles: List[str]):
     """Role-Based Access Control (RBAC) dependency factory."""
     async def role_checker(current_user: Dict[str, Any] = Depends(get_current_user)):

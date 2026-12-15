@@ -20,6 +20,9 @@ const {
   saveActiveInterviewState,
   loadActiveInterviewState,
   clearActiveInterviewState,
+  saveActiveDemoState,
+  loadActiveDemoState,
+  clearActiveDemoState,
   renderFocusMonitoringSectionHtml,
   summarizeFocusEventsLocal
 } = await import('../src/modules/focusMonitor.js');
@@ -523,4 +526,189 @@ test('Frontend integration files wire nav lock, speech lifecycle safety, and Lig
   assert.match(css, /\.iq-focus-modal\b/);
   assert.match(css, /\[data-theme="light"\] \.iq-focus-modal\b/);
   assert.match(css, /\.iq-focus-report-card\b/);
+});
+
+test('Free Demo mode uses demo focus endpoints with X-Demo-Session-Token, flushes queued early events, and prevents bypassing open warnings', async () => {
+  const { doc, win, body } = createFakeEnvironment();
+  const requests = [];
+  let seq = 0;
+
+  const mockFetch = async (url, init) => {
+    const method = init?.method || 'GET';
+    const headers = init?.headers || {};
+    const bodyJson = init?.body ? JSON.parse(init.body) : null;
+    requests.push({ url, method, headers, body: bodyJson });
+
+    if (url.includes('/api/demo/sessions/') && url.endsWith('/focus-events') && method === 'POST') {
+      seq += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          event: {
+            event_id: `fev_demo_${seq}`,
+            id: `fev_demo_${seq}`,
+            session_type: 'demo',
+            interview_id: bodyJson.interviewId,
+            event_type: bodyJson.eventType,
+            client_event_key: bodyJson.clientEventKey,
+            event_sequence: seq,
+            event_timestamp: '2026-12-15T10:30:00Z',
+            acknowledged: false
+          }
+        })
+      };
+    }
+    if (url.includes('/return')) {
+      return { ok: true, json: async () => ({ success: true, event: { event_id: 'fev_demo_1', return_timestamp: '2026-12-15T10:30:04Z', duration_away_sec: 4 } }) };
+    }
+    if (url.includes('/acknowledge')) {
+      return { ok: true, json: async () => ({ success: true, event: { event_id: 'fev_demo_1', acknowledged: true, acknowledged_at: '2026-12-15T10:30:05Z' } }) };
+    }
+    return { ok: true, json: async () => ({ success: true }) };
+  };
+
+  const storage = createMemoryStorage();
+  const monitor = createFocusMonitor({
+    interviewId: 'demo_local_temp',
+    userId: 'demo_guest',
+    sessionMode: 'demo',
+    demoToken: null,
+    documentRef: doc,
+    windowRef: win,
+    hostContainer: body,
+    storage,
+    fetchFn: mockFetch
+  });
+
+  monitor.start();
+
+  // Trigger tab switch before async session creation resolves -> queued cleanly
+  doc.hidden = true;
+  doc.visibilityState = 'hidden';
+  doc.dispatchEvent('visibilitychange');
+  assert.equal(monitor.getState().warningCount, 1);
+
+  // Resolve backend demo credentials -> queued create flushes automatically with X-Demo-Session-Token
+  monitor.setSessionCredentials({ nextInterviewId: 'demo_srv_123', nextDemoToken: 'tok_demo_secret' });
+  await new Promise((r) => setTimeout(r, 15));
+
+  const postReqs = requests.filter((r) => r.method === 'POST');
+  assert.equal(postReqs.length, 1);
+  assert.match(postReqs[0].url, /\/api\/demo\/sessions\/demo_srv_123\/focus-events$/);
+  assert.equal(postReqs[0].headers['X-Demo-Session-Token'], 'tok_demo_secret');
+
+  // Return shows blocking warning modal; user cannot bypass via End Demo modal while warning is open
+  doc.hidden = false;
+  doc.visibilityState = 'visible';
+  doc.dispatchEvent('visibilitychange');
+  assert.equal(monitor.getState().hasOpenWarning, true);
+
+  monitor.openEndConfirmationModal({
+    answeredCount: 1,
+    totalQuestions: 3,
+    badgeLabel: 'End Free Demo?',
+    titleLabel: 'End Free Demo Session Early?',
+    confirmLabel: 'Confirm End Demo',
+    onConfirmEnd: () => {}
+  });
+  assert.equal(monitor.getState().hasOpenEndConfirm, false, 'End modal must not overlap/bypass open warning');
+
+  // Acknowledge warning, then End Demo modal opens with Demo labels
+  await body.querySelector('#iq-focus-ack-continue-btn').click();
+  assert.equal(monitor.getState().hasOpenWarning, false);
+
+  let endConfirmed = false;
+  monitor.openEndConfirmationModal({
+    answeredCount: 1,
+    totalQuestions: 3,
+    badgeLabel: 'End Free Demo?',
+    titleLabel: 'End Free Demo Session Early?',
+    confirmLabel: 'Confirm End Demo',
+    onConfirmEnd: () => { endConfirmed = true; }
+  });
+  const endOverlay = body.querySelector('#iq-end-confirm-overlay');
+  assert.ok(endOverlay);
+  assert.match(endOverlay.innerHTML, /Confirm End Demo/);
+  await endOverlay.querySelector('#iq-end-confirm-btn').click();
+  assert.equal(endConfirmed, true);
+
+  monitor.stop();
+  assert.equal(doc.listenerCount('visibilitychange'), 0);
+});
+
+test('Free Demo recovery preserves pending warnings across refresh and clears cleanly on completion', () => {
+  const storage = createMemoryStorage();
+  const saved = saveActiveDemoState({
+    demoSessionId: 'demo_rec_55',
+    demoToken: 'tok_55',
+    interviewer: { id: 'priya', name: 'Priya Sharma', avatarImage: '/interviewers/priya_sharma.jpg' },
+    currentQIndex: 1,
+    roundAnswers: [{ question: 'Tell me about yourself.', answerText: 'Hello' }],
+    remainingSeconds: 185,
+    liveTranscript: 'My skills include...',
+    manualAnswerBuffer: 'Typed demo note',
+    focusWarningCount: 1,
+    focusEvents: [{ event_type: 'PAGE_HIDDEN', acknowledged: false }],
+    pendingWarningEvent: { event_type: 'PAGE_HIDDEN', acknowledged: false }
+  }, storage);
+  assert.equal(saved, true);
+
+  const loaded = loadActiveDemoState(storage);
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.state.demoSessionId, 'demo_rec_55');
+  assert.equal(loaded.state.currentQIndex, 1);
+  assert.equal(loaded.state.pendingWarningEvent.acknowledged, false);
+
+  // Restoring monitor with initialPendingEvent re-opens blocking warning immediately
+  const { doc, win, body } = createFakeEnvironment();
+  const restoredMonitor = createFocusMonitor({
+    interviewId: loaded.state.demoSessionId,
+    sessionMode: 'demo',
+    demoToken: loaded.state.demoToken,
+    initialCount: loaded.state.focusWarningCount,
+    initialEvents: loaded.state.focusEvents,
+    initialPendingEvent: loaded.state.pendingWarningEvent,
+    documentRef: doc,
+    windowRef: win,
+    hostContainer: body,
+    storage
+  });
+  restoredMonitor.start();
+  assert.equal(restoredMonitor.getState().hasOpenWarning, true);
+  restoredMonitor.stop();
+
+  clearActiveDemoState(storage);
+  assert.equal(loadActiveDemoState(storage).found, false);
+});
+
+test('Free Demo report HTML displays return timestamp, acknowledgement timestamp, and Demo integration source checks pass', () => {
+  const html = renderFocusMonitoringSectionHtml({
+    focusEvents: [
+      {
+        event_sequence: 1,
+        event_type: 'PAGE_HIDDEN',
+        event_timestamp: '2026-12-15T10:30:00Z',
+        return_timestamp: '2026-12-15T10:30:06Z',
+        duration_away_sec: 6,
+        acknowledged: true,
+        acknowledged_at: '2026-12-15T10:30:07Z'
+      }
+    ]
+  });
+  assert.match(html, /Returned At/);
+  assert.match(html, /6s/);
+  assert.match(html, /Acknowledged •/);
+
+  const root = process.cwd();
+  const demoJs = fs.readFileSync(path.join(root, 'src/modules/demoInterview.js'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(root, 'src/main.js'), 'utf8');
+
+  assert.match(demoJs, /sessionMode:\s*'demo'/);
+  assert.match(demoJs, /requestInterviewFullscreen/);
+  assert.match(demoJs, /Confirm End Demo/);
+  assert.match(demoJs, /demo-focus-monitoring-mount/);
+  assert.equal(/\bconfirm\s*\(/.test(demoJs), false, 'Native confirm() must not remain in demoInterview.js');
+  assert.match(mainJs, /isNavigationLocked/);
+  assert.match(mainJs, /loadActiveDemoState/);
 });

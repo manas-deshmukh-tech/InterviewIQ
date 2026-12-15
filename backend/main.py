@@ -8,7 +8,7 @@ Hardened FastAPI server featuring:
 - Resource ownership validation on all sensitive endpoints
 """
 
-from fastapi import FastAPI, HTTPException, Query, Depends, status
+from fastapi import FastAPI, HTTPException, Query, Depends, Header, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Dict, Any, Optional
@@ -165,6 +165,25 @@ class FocusEventReturnRequest(BaseModel):
 class FocusEventAcknowledgeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     interviewId: Optional[str] = Field(default=None, max_length=64)
+
+
+class DemoSessionCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    interviewerId: Optional[str] = Field(default=None, max_length=64)
+    attemptNumber: int = Field(default=1, ge=1, le=500)
+
+
+class DemoSessionCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Optional[str] = Field(default="completed", max_length=32)
+
+
+class DemoFocusEventCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    interviewId: Optional[str] = Field(default=None, max_length=64)
+    eventType: str = Field(..., min_length=4, max_length=32)
+    clientEventKey: str = Field(..., min_length=4, max_length=128)
+    attemptNumber: int = Field(default=1, ge=1, le=500)
 
 
 # ==================== Root & Health Checks ====================
@@ -1569,6 +1588,11 @@ def record_interview_focus_event(
     clean_interview_id = req.interviewId.strip()
     if not clean_interview_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="interviewId is required.")
+    if clean_interview_id.startswith("demo_") or db.demo_session_exists(clean_interview_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo sessions must use the dedicated Free Demo focus endpoints."
+        )
 
     normalized_type = req.eventType.strip().upper()
     if normalized_type not in db.ALLOWED_FOCUS_EVENT_TYPES:
@@ -1605,6 +1629,11 @@ def complete_interview_focus_return(
     and server-computed away duration in seconds.
     """
     existing = db.get_focus_event_by_id(event_id)
+    if existing and existing.get("session_type") == "demo":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo focus events cannot be modified via regular interview endpoints."
+        )
     if existing and existing.get("user_id") != current_user["id"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1640,6 +1669,11 @@ def acknowledge_interview_focus_warning(
     existing = db.get_focus_event_by_id(event_id)
     if not existing:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Focus event not found.")
+    if existing.get("session_type") == "demo":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo focus events cannot be acknowledged via regular interview endpoints."
+        )
     if existing.get("user_id") != current_user["id"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1659,6 +1693,12 @@ def get_interview_focus_events(
     Retrieves chronological focus monitoring events and summary for a specific interview session.
     Strictly scoped to the authenticated candidate or authorized Mentor/Administrator.
     """
+    if interview_id.startswith("demo_") or db.demo_session_exists(interview_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo focus events are isolated from regular interview endpoints."
+        )
+
     owner_id = db.check_interview_focus_access(interview_id, current_user)
     caller_role = current_user.get("role")
     if owner_id is not None and owner_id != current_user["id"] and caller_role not in ("Administrator", "Mentor"):
@@ -1668,13 +1708,230 @@ def get_interview_focus_events(
         )
 
     target_user = owner_id if owner_id else current_user["id"]
-    events = db.get_focus_events_for_interview(interview_id, user_id=target_user)
+    events = db.get_focus_events_for_interview(interview_id, user_id=target_user, session_type="interview")
     summary = db.summarize_focus_events(events)
     return {
         "success": True,
         "interviewId": interview_id,
         "events": events,
         "summary": summary,
+    }
+
+
+# ==================== Free Demo Session & Focus Mode Endpoints ====================
+
+def _require_verified_demo_session(
+    demo_session_id: str,
+    demo_token: Optional[str],
+    caller_user: Optional[Dict[str, Any]] = None,
+    require_active: bool = False,
+) -> Dict[str, Any]:
+    if not demo_token or not str(demo_token).strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing X-Demo-Session-Token header for Free Demo session."
+        )
+    if not db.demo_session_exists(demo_session_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo session not found.")
+    session = db.get_demo_session_verified(demo_session_id, demo_token.strip())
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Invalid Free Demo session token."
+        )
+    if session.get("user_id") and caller_user and caller_user.get("id") != session.get("user_id"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Demo session belongs to another authenticated user."
+        )
+    if require_active and session.get("status") != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Completed demo sessions cannot be reused to record or retrieve events."
+        )
+    return session
+
+
+@app.post("/api/demo/sessions", status_code=status.HTTP_201_CREATED)
+def start_free_demo_session(
+    req: Optional[DemoSessionCreateRequest] = None,
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+):
+    """
+    Creates an isolated Free Demo session and returns its cryptographic X-Demo-Session-Token.
+    Supports both guest visitors (user_id=NULL) and authenticated users without polluting
+    regular interview_sessions records.
+    """
+    payload = req or DemoSessionCreateRequest()
+    created = db.create_demo_session(
+        user_id=current_user["id"] if current_user else None,
+        interviewer_id=payload.interviewerId,
+        attempt_number=payload.attemptNumber,
+    )
+    return {"success": True, **created}
+
+
+@app.post("/api/demo/sessions/{demo_session_id}/complete")
+def complete_free_demo_session(
+    demo_session_id: str,
+    req: Optional[DemoSessionCompleteRequest] = None,
+    x_demo_session_token: Optional[str] = Header(default=None, alias="X-Demo-Session-Token"),
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+):
+    """Completes a Free Demo session idempotently and returns persisted demo focus telemetry."""
+    _require_verified_demo_session(demo_session_id, x_demo_session_token, caller_user=current_user)
+    target_status = req.status if (req and req.status) else "completed"
+    session = db.complete_demo_session(demo_session_id, status_val=target_status)
+    events = db.get_focus_events_for_interview(demo_session_id, session_type="demo")
+    return {
+        "success": True,
+        "demoSession": {
+            "id": session["id"],
+            "status": session["status"],
+            "createdAt": session["created_at"],
+            "completedAt": session.get("completed_at"),
+        },
+        "events": events,
+        "summary": db.summarize_focus_events(events),
+    }
+
+
+@app.post("/api/demo/sessions/{demo_session_id}/focus-events", status_code=status.HTTP_201_CREATED)
+def record_demo_focus_event(
+    demo_session_id: str,
+    req: DemoFocusEventCreateRequest,
+    x_demo_session_token: Optional[str] = Header(default=None, alias="X-Demo-Session-Token"),
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+):
+    """
+    Records a visibility or fullscreen focus event strictly scoped to an active Free Demo session.
+    """
+    session = _require_verified_demo_session(
+        demo_session_id,
+        x_demo_session_token,
+        caller_user=current_user,
+        require_active=True,
+    )
+    if req.interviewId and req.interviewId.strip() != demo_session_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="interviewId payload mismatch with demo session URL."
+        )
+    normalized_type = req.eventType.strip().upper()
+    if normalized_type not in db.ALLOWED_FOCUS_EVENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid focus eventType. Allowed values: {', '.join(db.ALLOWED_FOCUS_EVENT_TYPES)}."
+        )
+
+    event_row = db.record_focus_event(
+        user_id=session.get("user_id"),
+        interview_id=demo_session_id,
+        event_type=normalized_type,
+        client_event_key=req.clientEventKey,
+        attempt_number=req.attemptNumber or int(session.get("attempt_number") or 1),
+        session_type="demo",
+        owner_scope_key=f"demo:{demo_session_id}",
+    )
+    return {"success": True, "event": event_row}
+
+
+@app.put("/api/demo/sessions/{demo_session_id}/focus-events/{event_id}/return")
+def complete_demo_focus_return(
+    demo_session_id: str,
+    event_id: str,
+    req: Optional[FocusEventReturnRequest] = None,
+    x_demo_session_token: Optional[str] = Header(default=None, alias="X-Demo-Session-Token"),
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+):
+    """Records server UTC return_timestamp and away duration for an active Free Demo focus incident."""
+    _require_verified_demo_session(
+        demo_session_id,
+        x_demo_session_token,
+        caller_user=current_user,
+        require_active=True,
+    )
+    scope_key = f"demo:{demo_session_id}"
+    existing = db.get_focus_event_by_id(event_id)
+
+    if existing:
+        if existing.get("session_type") != "demo" or existing.get("interview_id") != demo_session_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: Focus event does not belong to this Free Demo session."
+            )
+        updated = db.complete_focus_return_event(
+            event_id=event_id,
+            session_type="demo",
+            owner_scope_key=scope_key,
+        )
+        return {"success": True, "event": updated}
+
+    if req and req.clientEventKey:
+        updated = db.complete_focus_return_event(
+            interview_id=demo_session_id,
+            client_event_key=req.clientEventKey,
+            session_type="demo",
+            owner_scope_key=scope_key,
+        )
+        if updated:
+            return {"success": True, "event": updated}
+
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo focus event not found.")
+
+
+@app.put("/api/demo/sessions/{demo_session_id}/focus-events/{event_id}/acknowledge")
+def acknowledge_demo_focus_warning(
+    demo_session_id: str,
+    event_id: str,
+    req: Optional[FocusEventAcknowledgeRequest] = None,
+    x_demo_session_token: Optional[str] = Header(default=None, alias="X-Demo-Session-Token"),
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+):
+    """Records acknowledgement for a focus warning on an active Free Demo session."""
+    _require_verified_demo_session(
+        demo_session_id,
+        x_demo_session_token,
+        caller_user=current_user,
+        require_active=True,
+    )
+    scope_key = f"demo:{demo_session_id}"
+    existing = db.get_focus_event_by_id(event_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo focus event not found.")
+    if existing.get("session_type") != "demo" or existing.get("interview_id") != demo_session_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Focus event does not belong to this Free Demo session."
+        )
+
+    updated = db.acknowledge_focus_event(
+        event_id=event_id,
+        session_type="demo",
+        owner_scope_key=scope_key,
+    )
+    return {"success": True, "event": updated}
+
+
+@app.get("/api/demo/sessions/{demo_session_id}/focus-events")
+def get_demo_focus_events(
+    demo_session_id: str,
+    x_demo_session_token: Optional[str] = Header(default=None, alias="X-Demo-Session-Token"),
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+):
+    """Retrieves persisted chronological focus events and summary for an active verified Free Demo session."""
+    _require_verified_demo_session(
+        demo_session_id,
+        x_demo_session_token,
+        caller_user=current_user,
+        require_active=True,
+    )
+    events = db.get_focus_events_for_interview(demo_session_id, session_type="demo")
+    return {
+        "success": True,
+        "demoSessionId": demo_session_id,
+        "events": events,
+        "summary": db.summarize_focus_events(events),
     }
 
 

@@ -66,12 +66,12 @@ def run_migration():
         [dict(r) for r in sqlite_cursor.execute("SELECT * FROM interview_focus_events").fetchall()]
         if has_focus_table else []
     )
-    has_focus_table = sqlite_cursor.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='interview_focus_events'"
+    has_demo_table = sqlite_cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='demo_sessions'"
     ).fetchone()
-    focus_source = (
-        [dict(r) for r in sqlite_cursor.execute("SELECT * FROM interview_focus_events").fetchall()]
-        if has_focus_table else []
+    demo_source = (
+        [dict(r) for r in sqlite_cursor.execute("SELECT * FROM demo_sessions").fetchall()]
+        if has_demo_table else []
     )
 
     print(f"[SOURCE CHECK] SQLite database loaded from {SQLITE_PATH}")
@@ -208,9 +208,30 @@ def run_migration():
         """)
 
         cur.execute("""
+            CREATE TABLE IF NOT EXISTS demo_sessions (
+                id VARCHAR(64) NOT NULL,
+                user_id VARCHAR(64) NULL,
+                token_hash VARCHAR(64) NOT NULL,
+                interviewer_id VARCHAR(64) NULL,
+                attempt_number INT NOT NULL DEFAULT 1,
+                status VARCHAR(32) NOT NULL DEFAULT 'active',
+                created_at VARCHAR(35) NOT NULL,
+                completed_at VARCHAR(35) NULL,
+                PRIMARY KEY (id),
+                INDEX idx_demo_user (user_id),
+                CONSTRAINT fk_demo_user FOREIGN KEY (user_id)
+                    REFERENCES users (id)
+                    ON DELETE SET NULL
+                    ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+
+        cur.execute("""
             CREATE TABLE IF NOT EXISTS interview_focus_events (
                 id VARCHAR(128) NOT NULL,
-                user_id VARCHAR(64) NOT NULL,
+                user_id VARCHAR(64) NULL,
+                owner_scope_key VARCHAR(128) NOT NULL,
+                session_type VARCHAR(16) NOT NULL DEFAULT 'interview',
                 interview_id VARCHAR(64) NOT NULL,
                 attempt_number INT NOT NULL DEFAULT 1,
                 event_type VARCHAR(32) NOT NULL,
@@ -222,9 +243,9 @@ def run_migration():
                 acknowledged TINYINT(1) NOT NULL DEFAULT 0,
                 acknowledged_at VARCHAR(35) NULL,
                 PRIMARY KEY (id),
-                UNIQUE KEY uq_focus_user_inv_key (user_id, interview_id, client_event_key),
+                UNIQUE KEY uq_focus_scope_inv_key (owner_scope_key, interview_id, client_event_key),
                 INDEX idx_focus_user_interview (user_id, interview_id, event_sequence),
-                INDEX idx_focus_interview (interview_id),
+                INDEX idx_focus_interview (interview_id, session_type),
                 CONSTRAINT fk_focus_user FOREIGN KEY (user_id)
                     REFERENCES users (id)
                     ON DELETE CASCADE
@@ -337,25 +358,49 @@ def run_migration():
             mysql_conn.commit()
             print(f"[MIGRATION] Successfully transferred {len(prep_source)} preparation progress rows.")
 
-    # 6c. Migrate Interview Focus Events (if present in SQLite)
+    # 6c. Migrate Demo Sessions (if present in SQLite)
+    if demo_source:
+        with mysql_conn.cursor() as cur:
+            print("\n[MIGRATION] Migrating Free Demo Sessions...")
+            for ds in demo_source:
+                cur.execute("""
+                    INSERT INTO demo_sessions (
+                        id, user_id, token_hash, interviewer_id, attempt_number,
+                        status, created_at, completed_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                        status = VALUES(status),
+                        completed_at = VALUES(completed_at)
+                """, (
+                    ds["id"], ds.get("user_id"), ds["token_hash"],
+                    ds.get("interviewer_id"), int(ds.get("attempt_number") or 1),
+                    ds.get("status") or "active", ds["created_at"], ds.get("completed_at"),
+                ))
+            mysql_conn.commit()
+            print(f"[MIGRATION] Successfully transferred {len(demo_source)} demo sessions.")
+
+    # 6d. Migrate Interview Focus Events (if present in SQLite)
     if focus_source:
         with mysql_conn.cursor() as cur:
             print("\n[MIGRATION] Migrating Interview Focus Events...")
             for fe in focus_source:
+                scope_key = fe.get("owner_scope_key") or fe.get("user_id") or f"demo:{fe['interview_id']}"
+                sess_type = fe.get("session_type") or ("demo" if str(fe["interview_id"]).startswith("demo_") else "interview")
                 cur.execute("""
                     INSERT INTO interview_focus_events (
-                        id, user_id, interview_id, attempt_number, event_type,
+                        id, user_id, owner_scope_key, session_type, interview_id, attempt_number, event_type,
                         client_event_key, event_timestamp, return_timestamp,
                         duration_away_sec, event_sequence, acknowledged, acknowledged_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON DUPLICATE KEY UPDATE
                         return_timestamp = VALUES(return_timestamp),
                         duration_away_sec = VALUES(duration_away_sec),
                         acknowledged = VALUES(acknowledged),
                         acknowledged_at = VALUES(acknowledged_at)
                 """, (
-                    fe["id"], fe["user_id"], fe["interview_id"],
+                    fe["id"], fe.get("user_id"), scope_key, sess_type, fe["interview_id"],
                     int(fe.get("attempt_number") or 1), fe["event_type"],
                     fe["client_event_key"], fe["event_timestamp"],
                     fe.get("return_timestamp"), fe.get("duration_away_sec"),

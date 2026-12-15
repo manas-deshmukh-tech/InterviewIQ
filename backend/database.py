@@ -8,8 +8,10 @@ Supports:
 """
 
 import os
+import hashlib
 import json
 import re
+import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
@@ -468,9 +470,30 @@ def init_db(use_test_db: bool = False):
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS demo_sessions (
+                id VARCHAR(64) NOT NULL,
+                user_id VARCHAR(64) NULL,
+                token_hash VARCHAR(64) NOT NULL,
+                interviewer_id VARCHAR(64) NULL,
+                attempt_number INT NOT NULL DEFAULT 1,
+                status VARCHAR(32) NOT NULL DEFAULT 'active',
+                created_at VARCHAR(35) NOT NULL,
+                completed_at VARCHAR(35) NULL,
+                PRIMARY KEY (id),
+                INDEX idx_demo_user (user_id),
+                CONSTRAINT fk_demo_user FOREIGN KEY (user_id)
+                    REFERENCES users (id)
+                    ON DELETE SET NULL
+                    ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS interview_focus_events (
                 id VARCHAR(128) NOT NULL,
-                user_id VARCHAR(64) NOT NULL,
+                user_id VARCHAR(64) NULL,
+                owner_scope_key VARCHAR(128) NOT NULL,
+                session_type VARCHAR(16) NOT NULL DEFAULT 'interview',
                 interview_id VARCHAR(64) NOT NULL,
                 attempt_number INT NOT NULL DEFAULT 1,
                 event_type VARCHAR(32) NOT NULL,
@@ -482,15 +505,38 @@ def init_db(use_test_db: bool = False):
                 acknowledged TINYINT(1) NOT NULL DEFAULT 0,
                 acknowledged_at VARCHAR(35) NULL,
                 PRIMARY KEY (id),
-                UNIQUE KEY uq_focus_user_inv_key (user_id, interview_id, client_event_key),
+                UNIQUE KEY uq_focus_scope_inv_key (owner_scope_key, interview_id, client_event_key),
                 INDEX idx_focus_user_interview (user_id, interview_id, event_sequence),
-                INDEX idx_focus_interview (interview_id),
+                INDEX idx_focus_interview (interview_id, session_type),
                 CONSTRAINT fk_focus_user FOREIGN KEY (user_id)
                     REFERENCES users (id)
                     ON DELETE CASCADE
                     ON UPDATE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
+
+        # Idempotent MySQL upgrade if interview_focus_events predates demo session columns
+        try:
+            cursor.execute(
+                "SELECT COLUMN_NAME, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'interview_focus_events'"
+            )
+            cols_info = {r["COLUMN_NAME"]: r for r in cursor.fetchall()}
+            if cols_info and "owner_scope_key" not in cols_info:
+                cursor.execute("ALTER TABLE interview_focus_events ADD COLUMN owner_scope_key VARCHAR(128) NULL;")
+                cursor.execute("UPDATE interview_focus_events SET owner_scope_key = COALESCE(user_id, 'legacy') WHERE owner_scope_key IS NULL;")
+                cursor.execute("ALTER TABLE interview_focus_events MODIFY COLUMN owner_scope_key VARCHAR(128) NOT NULL;")
+            if cols_info and "session_type" not in cols_info:
+                cursor.execute("ALTER TABLE interview_focus_events ADD COLUMN session_type VARCHAR(16) NOT NULL DEFAULT 'interview';")
+            if cols_info and cols_info.get("user_id", {}).get("IS_NULLABLE") == "NO":
+                cursor.execute("ALTER TABLE interview_focus_events MODIFY COLUMN user_id VARCHAR(64) NULL;")
+            if cols_info:
+                try:
+                    cursor.execute("ALTER TABLE interview_focus_events ADD UNIQUE KEY uq_focus_scope_inv_key (owner_scope_key, interview_id, client_event_key);")
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
     else:
         # SQLite DDL
@@ -625,9 +671,25 @@ def init_db(use_test_db: bool = False):
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS demo_sessions (
+                id TEXT PRIMARY KEY,
+                user_id TEXT,
+                token_hash TEXT NOT NULL,
+                interviewer_id TEXT,
+                attempt_number INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL,
+                completed_at TEXT,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+            )
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS interview_focus_events (
                 id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
+                user_id TEXT,
+                owner_scope_key TEXT NOT NULL,
+                session_type TEXT NOT NULL DEFAULT 'interview',
                 interview_id TEXT NOT NULL,
                 attempt_number INTEGER NOT NULL DEFAULT 1,
                 event_type TEXT NOT NULL,
@@ -638,15 +700,75 @@ def init_db(use_test_db: bool = False):
                 event_sequence INTEGER NOT NULL DEFAULT 1,
                 acknowledged INTEGER NOT NULL DEFAULT 0,
                 acknowledged_at TEXT,
-                UNIQUE (user_id, interview_id, client_event_key),
+                UNIQUE (owner_scope_key, interview_id, client_event_key),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
+
+        # Idempotent SQLite table upgrade if interview_focus_events predates owner_scope_key / session_type / nullable user_id
+        cursor.execute("PRAGMA table_info(interview_focus_events)")
+        sqlite_cols = {r["name"]: r for r in cursor.fetchall()}
+        needs_focus_rebuild = (
+            sqlite_cols
+            and (
+                "owner_scope_key" not in sqlite_cols
+                or "session_type" not in sqlite_cols
+                or int(sqlite_cols.get("user_id", {}).get("notnull") or 0) == 1
+            )
+        )
+        if needs_focus_rebuild:
+            cursor.execute("""
+                CREATE TABLE interview_focus_events_v2 (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT,
+                    owner_scope_key TEXT NOT NULL,
+                    session_type TEXT NOT NULL DEFAULT 'interview',
+                    interview_id TEXT NOT NULL,
+                    attempt_number INTEGER NOT NULL DEFAULT 1,
+                    event_type TEXT NOT NULL,
+                    client_event_key TEXT NOT NULL,
+                    event_timestamp TEXT NOT NULL,
+                    return_timestamp TEXT,
+                    duration_away_sec INTEGER,
+                    event_sequence INTEGER NOT NULL DEFAULT 1,
+                    acknowledged INTEGER NOT NULL DEFAULT 0,
+                    acknowledged_at TEXT,
+                    UNIQUE (owner_scope_key, interview_id, client_event_key),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            """)
+            cursor.execute("""
+                INSERT INTO interview_focus_events_v2 (
+                    id, user_id, owner_scope_key, session_type, interview_id,
+                    attempt_number, event_type, client_event_key, event_timestamp,
+                    return_timestamp, duration_away_sec, event_sequence,
+                    acknowledged, acknowledged_at
+                )
+                SELECT
+                    id,
+                    user_id,
+                    COALESCE(user_id, 'legacy'),
+                    'interview',
+                    interview_id,
+                    attempt_number,
+                    event_type,
+                    client_event_key,
+                    event_timestamp,
+                    return_timestamp,
+                    duration_away_sec,
+                    event_sequence,
+                    acknowledged,
+                    acknowledged_at
+                FROM interview_focus_events
+            """)
+            cursor.execute("DROP TABLE interview_focus_events")
+            cursor.execute("ALTER TABLE interview_focus_events_v2 RENAME TO interview_focus_events")
+
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_focus_user_interview ON interview_focus_events (user_id, interview_id, event_sequence)"
         )
         cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_focus_interview ON interview_focus_events (interview_id)"
+            "CREATE INDEX IF NOT EXISTS idx_focus_interview ON interview_focus_events (interview_id, session_type)"
         )
 
     conn.commit()
@@ -1305,6 +1427,102 @@ def upsert_preparation_topic_status(
 # ==================== Focus Monitoring Events Repository ====================
 
 ALLOWED_FOCUS_EVENT_TYPES = ("PAGE_HIDDEN", "PAGE_VISIBLE", "FULLSCREEN_EXIT")
+ALLOWED_FOCUS_SESSION_TYPES = ("interview", "demo")
+
+
+def _hash_demo_token(raw_token: str) -> str:
+    return hashlib.sha256(str(raw_token or "").encode("utf-8")).hexdigest()
+
+
+def create_demo_session(
+    user_id: Optional[str] = None,
+    interviewer_id: Optional[str] = None,
+    attempt_number: int = 1,
+    use_test_db: bool = False,
+) -> Dict[str, Any]:
+    """Creates a persisted Free Demo session with a cryptographic access token."""
+    demo_id = f"demo_{uuid.uuid4().hex[:16]}"
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = _hash_demo_token(raw_token)
+    now_iso = _utc_now_iso()
+    safe_attempt = max(1, int(attempt_number or 1))
+    clean_interviewer = _clean_optional_text(interviewer_id)
+
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO demo_sessions (id, user_id, token_hash, interviewer_id, attempt_number, status, created_at, completed_at)
+            VALUES (?, ?, ?, ?, ?, 'active', ?, NULL)
+            """,
+            (demo_id, user_id, token_hash, clean_interviewer, safe_attempt, now_iso),
+        )
+
+    return {
+        "demoSessionId": demo_id,
+        "demoToken": raw_token,
+        "userId": user_id,
+        "interviewerId": clean_interviewer,
+        "attemptNumber": safe_attempt,
+        "status": "active",
+        "createdAt": now_iso,
+    }
+
+
+def get_demo_session_verified(
+    demo_session_id: str,
+    demo_token: str,
+    use_test_db: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Fetches a demo_sessions row only if demo_token matches its SHA-256 hash."""
+    if not demo_session_id or not demo_token:
+        return None
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM demo_sessions WHERE id = ?", (demo_session_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    expected_hash = row.get("token_hash") or ""
+    provided_hash = _hash_demo_token(demo_token)
+    if not secrets.compare_digest(expected_hash, provided_hash):
+        return None
+    return dict(row)
+
+
+def demo_session_exists(demo_session_id: str, use_test_db: bool = False) -> bool:
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM demo_sessions WHERE id = ?", (demo_session_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return row is not None
+
+
+def complete_demo_session(
+    demo_session_id: str,
+    status_val: str = "completed",
+    use_test_db: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Marks a demo session completed/ended_early idempotently without duplicate overwrite."""
+    safe_status = status_val if status_val in ("completed", "ended_early") else "completed"
+    now_iso = _utc_now_iso()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM demo_sessions WHERE id = ?", (demo_session_id,))
+        row = cursor.fetchone()
+        if not row:
+            return None
+        if row.get("status") in ("completed", "ended_early"):
+            return dict(row)
+        cursor.execute(
+            "UPDATE demo_sessions SET status = ?, completed_at = ? WHERE id = ?",
+            (safe_status, now_iso, demo_session_id),
+        )
+        cursor.execute("SELECT * FROM demo_sessions WHERE id = ?", (demo_session_id,))
+        updated = cursor.fetchone()
+        return dict(updated) if updated else None
 
 
 def _utc_now_dt() -> datetime:
@@ -1337,7 +1555,8 @@ def _serialize_focus_event(row: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "event_id": r["id"],
         "id": r["id"],
-        "user_id": r["user_id"],
+        "user_id": r.get("user_id"),
+        "session_type": r.get("session_type") or "interview",
         "interview_id": r["interview_id"],
         "attempt_number": int(r.get("attempt_number") or 1),
         "event_type": r["event_type"],
@@ -1397,7 +1616,7 @@ def check_interview_focus_access(
         return owner_id
 
     cursor.execute(
-        "SELECT DISTINCT user_id FROM interview_focus_events WHERE interview_id = ? LIMIT 1",
+        "SELECT DISTINCT user_id FROM interview_focus_events WHERE interview_id = ? AND session_type = 'interview' LIMIT 1",
         (interview_id,),
     )
     ev_owner = cursor.fetchone()
@@ -1408,24 +1627,34 @@ def check_interview_focus_access(
 
 
 def record_focus_event(
-    user_id: str,
+    user_id: Optional[str],
     interview_id: str,
     event_type: str,
     client_event_key: str,
     attempt_number: int = 1,
+    session_type: str = "interview",
+    owner_scope_key: Optional[str] = None,
     use_test_db: bool = False,
 ) -> Dict[str, Any]:
     """
     Idempotently records a browser focus or fullscreen event with authoritative server
-    UTC timestamps and sequential event ordering per interview session.
+    UTC timestamps and sequential event ordering per interview or demo session.
     """
     normalized_type = str(event_type or "").strip().upper()
     if normalized_type not in ALLOWED_FOCUS_EVENT_TYPES:
         raise ValueError(f"Unsupported focus event_type: {event_type}")
 
+    clean_session_type = str(session_type or "interview").strip().lower()
+    if clean_session_type not in ALLOWED_FOCUS_SESSION_TYPES:
+        raise ValueError(f"Unsupported session_type: {session_type}")
+
     clean_key = str(client_event_key or "").strip()[:128]
     if not clean_key:
         raise ValueError("client_event_key is required for idempotent focus event logging.")
+
+    scope_key = str(owner_scope_key or (f"demo:{interview_id}" if clean_session_type == "demo" else user_id) or "").strip()
+    if not scope_key:
+        raise ValueError("owner_scope_key or user_id is required.")
 
     safe_attempt = max(1, int(attempt_number or 1))
     now_iso = _utc_now_iso()
@@ -1433,16 +1662,16 @@ def record_focus_event(
     with get_connection(use_test_db=use_test_db) as conn:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT * FROM interview_focus_events WHERE user_id = ? AND interview_id = ? AND client_event_key = ?",
-            (user_id, interview_id, clean_key),
+            "SELECT * FROM interview_focus_events WHERE owner_scope_key = ? AND interview_id = ? AND client_event_key = ?",
+            (scope_key, interview_id, clean_key),
         )
         existing = cursor.fetchone()
         if existing:
             return _serialize_focus_event(existing)
 
         cursor.execute(
-            "SELECT COALESCE(MAX(event_sequence), 0) AS max_seq FROM interview_focus_events WHERE user_id = ? AND interview_id = ?",
-            (user_id, interview_id),
+            "SELECT COALESCE(MAX(event_sequence), 0) AS max_seq FROM interview_focus_events WHERE owner_scope_key = ? AND interview_id = ? AND session_type = ?",
+            (scope_key, interview_id, clean_session_type),
         )
         seq_row = cursor.fetchone()
         next_seq = int((seq_row["max_seq"] if isinstance(seq_row, dict) else seq_row[0]) or 0) + 1
@@ -1452,18 +1681,18 @@ def record_focus_event(
             cursor.execute(
                 """
                 INSERT INTO interview_focus_events (
-                    id, user_id, interview_id, attempt_number, event_type,
+                    id, user_id, owner_scope_key, session_type, interview_id, attempt_number, event_type,
                     client_event_key, event_timestamp, return_timestamp,
                     duration_away_sec, event_sequence, acknowledged, acknowledged_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 0, NULL)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 0, NULL)
                 """,
-                (event_id, user_id, interview_id, safe_attempt, normalized_type, clean_key, now_iso, next_seq),
+                (event_id, user_id, scope_key, clean_session_type, interview_id, safe_attempt, normalized_type, clean_key, now_iso, next_seq),
             )
         except Exception:
             cursor.execute(
-                "SELECT * FROM interview_focus_events WHERE user_id = ? AND interview_id = ? AND client_event_key = ?",
-                (user_id, interview_id, clean_key),
+                "SELECT * FROM interview_focus_events WHERE owner_scope_key = ? AND interview_id = ? AND client_event_key = ?",
+                (scope_key, interview_id, clean_key),
             )
             dup = cursor.fetchone()
             if dup:
@@ -1476,10 +1705,12 @@ def record_focus_event(
 
 
 def complete_focus_return_event(
-    user_id: str,
+    user_id: Optional[str] = None,
     event_id: Optional[str] = None,
     interview_id: Optional[str] = None,
     client_event_key: Optional[str] = None,
+    session_type: str = "interview",
+    owner_scope_key: Optional[str] = None,
     use_test_db: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
@@ -1488,30 +1719,31 @@ def complete_focus_return_event(
     """
     now_dt = _utc_now_dt()
     now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    scope_key = str(owner_scope_key or (f"demo:{interview_id}" if session_type == "demo" and interview_id else user_id) or "").strip()
 
     with get_connection(use_test_db=use_test_db) as conn:
         cursor = conn.cursor()
         target = None
         if event_id:
             cursor.execute(
-                "SELECT * FROM interview_focus_events WHERE id = ? AND user_id = ?",
-                (event_id, user_id),
+                "SELECT * FROM interview_focus_events WHERE id = ? AND owner_scope_key = ? AND session_type = ?",
+                (event_id, scope_key, session_type),
             )
             target = cursor.fetchone()
         elif interview_id and client_event_key:
             cursor.execute(
-                "SELECT * FROM interview_focus_events WHERE user_id = ? AND interview_id = ? AND client_event_key = ?",
-                (user_id, interview_id, client_event_key),
+                "SELECT * FROM interview_focus_events WHERE owner_scope_key = ? AND session_type = ? AND interview_id = ? AND client_event_key = ?",
+                (scope_key, session_type, interview_id, client_event_key),
             )
             target = cursor.fetchone()
         elif interview_id:
             cursor.execute(
                 """
                 SELECT * FROM interview_focus_events
-                WHERE user_id = ? AND interview_id = ? AND return_timestamp IS NULL
+                WHERE owner_scope_key = ? AND session_type = ? AND interview_id = ? AND return_timestamp IS NULL
                 ORDER BY event_sequence DESC LIMIT 1
                 """,
-                (user_id, interview_id),
+                (scope_key, session_type, interview_id),
             )
             target = cursor.fetchone()
 
@@ -1530,9 +1762,9 @@ def complete_focus_return_event(
             """
             UPDATE interview_focus_events
             SET return_timestamp = ?, duration_away_sec = ?
-            WHERE id = ? AND user_id = ?
+            WHERE id = ? AND owner_scope_key = ?
             """,
-            (now_iso, duration_sec, target["id"], user_id),
+            (now_iso, duration_sec, target["id"], scope_key),
         )
         cursor.execute("SELECT * FROM interview_focus_events WHERE id = ?", (target["id"],))
         updated = cursor.fetchone()
@@ -1540,22 +1772,25 @@ def complete_focus_return_event(
 
 
 def acknowledge_focus_event(
-    user_id: str,
-    event_id: str,
+    user_id: Optional[str] = None,
+    event_id: str = "",
+    session_type: str = "interview",
+    owner_scope_key: Optional[str] = None,
     use_test_db: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
-    Persists candidate acknowledgement for a focus warning belonging strictly to user_id.
+    Persists candidate acknowledgement for a focus warning belonging strictly to owner_scope_key.
     If return_timestamp was not yet recorded, backfills return_timestamp and duration_away_sec server-side.
     """
     now_dt = _utc_now_dt()
     now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    scope_key = str(owner_scope_key or user_id or "").strip()
 
     with get_connection(use_test_db=use_test_db) as conn:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT * FROM interview_focus_events WHERE id = ? AND user_id = ?",
-            (event_id, user_id),
+            "SELECT * FROM interview_focus_events WHERE id = ? AND owner_scope_key = ? AND session_type = ?",
+            (event_id, scope_key, session_type),
         )
         target = cursor.fetchone()
         if not target:
@@ -1579,9 +1814,9 @@ def acknowledge_focus_event(
                 acknowledged_at = ?,
                 return_timestamp = ?,
                 duration_away_sec = ?
-            WHERE id = ? AND user_id = ?
+            WHERE id = ? AND owner_scope_key = ?
             """,
-            (ack_at, ret_iso, duration_sec, event_id, user_id),
+            (ack_at, ret_iso, duration_sec, event_id, scope_key),
         )
         cursor.execute("SELECT * FROM interview_focus_events WHERE id = ?", (event_id,))
         updated = cursor.fetchone()
@@ -1600,16 +1835,17 @@ def get_focus_event_by_id(event_id: str, use_test_db: bool = False) -> Optional[
 def get_focus_events_for_interview(
     interview_id: str,
     user_id: Optional[str] = None,
+    session_type: str = "interview",
     use_test_db: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Lists focus events for an interview session ordered chronologically by sequence and timestamp."""
+    """Lists focus events for a session ordered chronologically, strictly isolated by session_type."""
     conn = get_connection(use_test_db=use_test_db)
     cursor = conn.cursor()
-    if user_id:
+    if user_id and session_type == "interview":
         cursor.execute(
             """
             SELECT * FROM interview_focus_events
-            WHERE interview_id = ? AND user_id = ?
+            WHERE interview_id = ? AND user_id = ? AND session_type = 'interview'
             ORDER BY event_sequence ASC, event_timestamp ASC
             """,
             (interview_id, user_id),
@@ -1618,10 +1854,10 @@ def get_focus_events_for_interview(
         cursor.execute(
             """
             SELECT * FROM interview_focus_events
-            WHERE interview_id = ?
+            WHERE interview_id = ? AND session_type = ?
             ORDER BY event_sequence ASC, event_timestamp ASC
             """,
-            (interview_id,),
+            (interview_id, session_type),
         )
     rows = cursor.fetchall()
     conn.close()
@@ -1632,13 +1868,13 @@ def get_focus_events_grouped_by_interview(
     user_id: str,
     use_test_db: bool = False,
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Batch-loads all focus events for a user grouped by interview_id to avoid N+1 queries."""
+    """Batch-loads regular interview focus events for a user grouped by interview_id (never leaks demos)."""
     conn = get_connection(use_test_db=use_test_db)
     cursor = conn.cursor()
     cursor.execute(
         """
         SELECT * FROM interview_focus_events
-        WHERE user_id = ?
+        WHERE user_id = ? AND session_type = 'interview'
         ORDER BY event_sequence ASC, event_timestamp ASC
         """,
         (user_id,),
