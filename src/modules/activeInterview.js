@@ -9,6 +9,14 @@ import {
   setSpeechWarningState,
   setTranscriptBoxState
 } from './liveInterviewUI.js';
+import {
+  createFocusMonitor,
+  generateInterviewSessionId,
+  saveActiveInterviewState,
+  clearActiveInterviewState,
+  exitInterviewFullscreen,
+  summarizeFocusEventsLocal
+} from './focusMonitor.js';
 
 // AI Interviewer default metadata fallback
 const DEFAULT_INTERVIEWER = {
@@ -192,22 +200,32 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   }
 
   const speechEngine = new SpeechEngine();
-  let currentQIndex = 0;
-  let isAskingFollowUp = false;
-  let roundAnswers = [];
+  const interviewId = setupConfig.interviewId || generateInterviewSessionId();
+  setupConfig.interviewId = interviewId;
+  const recovery = (setupConfig._recoveryState && typeof setupConfig._recoveryState === 'object')
+    ? setupConfig._recoveryState
+    : null;
+
+  let currentQIndex = Math.max(0, Math.min((setupConfig.questions?.length || 1) - 1, Number(recovery?.currentQIndex) || 0));
+  let isAskingFollowUp = Boolean(recovery?.isAskingFollowUp);
+  let roundAnswers = Array.isArray(recovery?.roundAnswers) ? [...recovery.roundAnswers] : [];
   let interviewState = 'INTERVIEWER_SPEAKING';
   let answerMode = setupConfig.answerMode || 'auto'; // 'auto' | 'manual'
-  let liveTranscript = '';
-  let liveRawTranscript = '';
+  let liveTranscript = String(recovery?.liveTranscript || '');
+  let liveRawTranscript = String(recovery?.liveRawTranscript || '');
   let liveFillers = [];
   let livePauses = 0;
-  let speechPaused = false;
+  let speechPaused = Boolean(recovery?.liveTranscript);
+  let speechWasInterruptedByFocus = false;
   let speechWarning = '';
   let timerInterval = null;
-  let remainingSeconds = (setupConfig.timerMinutes || 15) * 60;
+  let remainingSeconds = (typeof recovery?.remainingSeconds === 'number' && recovery.remainingSeconds > 0)
+    ? recovery.remainingSeconds
+    : (setupConfig.timerMinutes || 15) * 60;
   let videoStream = null;
   let avatarController = null;
-  let manualAnswerBuffer = '';
+  let manualAnswerBuffer = String(recovery?.manualAnswerBuffer || '');
+  let isFinishing = false;
 
   const interviewer = getInterviewer(setupConfig.persona || setupConfig.category || setupConfig.role?.id);
   const interviewerName = interviewer.name;
@@ -231,11 +249,79 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     facePresencePct: 0
   };
 
-  let activeFollowUpText = null;
+  let activeFollowUpText = recovery?.activeFollowUpText || null;
   let videoCanvas = null;
   let videoCanvasCtx = null;
   let lastFrameLuma = null;
   let telemetryInterval = null;
+
+  function persistRecoverySnapshot() {
+    if (isFinishing) return;
+    const cleanSetupConfig = { ...setupConfig };
+    delete cleanSetupConfig._recoveryState;
+    const focusSnapshot = focusMonitor ? focusMonitor.getState() : { warningCount: 0, focusEvents: [] };
+    saveActiveInterviewState(currentUser?.id, {
+      userId: currentUser?.id,
+      interviewId,
+      setupConfig: cleanSetupConfig,
+      currentQIndex,
+      roundAnswers,
+      isAskingFollowUp,
+      activeFollowUpText,
+      remainingSeconds,
+      liveTranscript,
+      liveRawTranscript,
+      manualAnswerBuffer,
+      focusWarningCount: focusSnapshot.warningCount,
+      focusEvents: focusSnapshot.focusEvents
+    });
+  }
+
+  function refreshFocusStatusPill(count = 0) {
+    const pill = container.querySelector('#active-focus-status-pill');
+    if (!pill) return;
+    if (count > 0) {
+      pill.className = 'badge badge-amber';
+      pill.textContent = `⚠ Focus Events: ${count}`;
+    } else {
+      pill.className = 'badge badge-emerald';
+      pill.textContent = '🔒 Focus Mode Active';
+    }
+  }
+
+  const focusMonitor = createFocusMonitor({
+    interviewId,
+    attemptNumber: setupConfig.attemptNumber || 1,
+    userId: currentUser?.id || 'anonymous',
+    initialCount: recovery?.focusWarningCount || 0,
+    initialEvents: recovery?.focusEvents || [],
+    hostContainer: document.body,
+    onFocusLost: () => {
+      if (interviewState === 'RECORDING' && speechEngine.isListening) {
+        speechWasInterruptedByFocus = true;
+        speechPaused = true;
+        speechEngine.pauseCandidateRecording().catch(() => {});
+        interviewState = 'WAITING_FOR_ANSWER';
+        updateUIState();
+      }
+      persistRecoverySnapshot();
+    },
+    onFocusRestored: () => {
+      refreshFocusStatusPill(focusMonitor.getState().warningCount);
+      persistRecoverySnapshot();
+      if (speechWasInterruptedByFocus && answerMode === 'auto' && !speechEngine.isListening) {
+        speechWasInterruptedByFocus = false;
+        focusMonitor.suppressTemporarily(1200);
+        void startCandidateSpeech();
+      } else {
+        speechWasInterruptedByFocus = false;
+      }
+    },
+    onWarningCountChange: (newCount) => {
+      refreshFocusStatusPill(newCount);
+      persistRecoverySnapshot();
+    }
+  });
 
   function initCameraTelemetry() {
     videoCanvas = document.createElement('canvas');
@@ -317,6 +403,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           timerDisplay.style.color = 'var(--accent-rose)';
         }
       }
+      if (remainingSeconds % 5 === 0) {
+        persistRecoverySnapshot();
+      }
       if (remainingSeconds <= 0) {
         clearInterval(timerInterval);
         finishInterviewRound();
@@ -327,6 +416,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   async function initWebcam() {
     try {
       if (!videoStream) {
+        focusMonitor.suppressTemporarily(1800);
         videoStream = await navigator.mediaDevices.getUserMedia({
           video: { width: 480, height: 360, facingMode: 'user' },
           audio: false
@@ -398,6 +488,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     }
 
     setSpeechWarningState(container.querySelector('#active-speech-warning'), '');
+    focusMonitor.suppressTemporarily(1800);
 
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
@@ -493,6 +584,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       manualAnswerBuffer = '';
       speechPaused = false;
       speechEngine.reset();
+      persistRecoverySnapshot();
       renderInterviewUI();
       const manualInput = container.querySelector('#active-manual-input');
       if (manualInput) manualInput.value = '';
@@ -510,6 +602,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       speechEngine.reset();
 
       if (currentQIndex < setupConfig.questions.length) {
+        persistRecoverySnapshot();
         renderInterviewUI();
         const manualInput = container.querySelector('#active-manual-input');
         if (manualInput) manualInput.value = '';
@@ -523,6 +616,14 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   }
 
   function finishInterviewRound() {
+    if (isFinishing) return;
+    isFinishing = true;
+
+    const focusSnapshot = focusMonitor.getState();
+    focusMonitor.stop();
+    clearActiveInterviewState(currentUser?.id);
+    void exitInterviewFullscreen(document);
+
     document.body.classList.remove('interview-no-scroll');
     document.documentElement.classList.remove('interview-no-scroll');
     speechEngine.stopSpeaking();
@@ -563,6 +664,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     const authenticAudioUrl = roundAnswers.map(a => a.telemetry?.audioUrl).filter(Boolean).pop() || null;
 
     const finalInterviewReport = {
+      id: interviewId,
       title: `${setupConfig.category} Round: ${setupConfig.role}`,
       userId: currentUser.id,
       category: setupConfig.category,
@@ -597,6 +699,8 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       },
       questionsCount: count,
       answers: roundAnswers,
+      focusEvents: focusSnapshot.focusEvents,
+      focusSummary: summarizeFocusEventsLocal(focusSnapshot.focusEvents),
       status: 'Completed',
       feedbackSummary: `Simulated under ${interviewerName} rubric. Evaluation rigorously analyzed spoken technical depth, concrete quantitative evidence citations, and speech pacing under pressure.`
     };
@@ -749,6 +853,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           </div>
 
           <div style="display: flex; align-items: center; gap: 0.65rem;">
+            <span id="active-focus-status-pill" class="badge ${focusMonitor.getState().warningCount > 0 ? 'badge-amber' : 'badge-emerald'}" style="font-size: 0.62rem; padding: 0.16rem 0.5rem;">
+              ${focusMonitor.getState().warningCount > 0 ? `⚠ Focus Events: ${focusMonitor.getState().warningCount}` : '🔒 Focus Mode Active'}
+            </span>
             <div class="active-interview-timer-box">
               <span class="active-interview-timer-label">Time</span>
               <span id="active-timer-display" style="font-family: var(--font-mono); font-size: 0.82rem; font-weight: 700; color: var(--secondary);">
@@ -756,7 +863,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
               </span>
             </div>
             <button type="button" id="active-abort-btn" class="btn btn-secondary btn-sm active-abort-btn">
-              End Simulation
+              End Interview
             </button>
           </div>
         </div>
@@ -981,9 +1088,13 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     const abortBtn = container.querySelector('#active-abort-btn');
     if (abortBtn) {
       abortBtn.addEventListener('click', () => {
-        if (roundAnswers.length > 0 || confirm('End this interview round early and view the partial evaluation report?')) {
-          finishInterviewRound();
-        }
+        focusMonitor.openEndConfirmationModal({
+          answeredCount: roundAnswers.length,
+          totalQuestions: setupConfig.questions.length,
+          onConfirmEnd: () => {
+            finishInterviewRound();
+          }
+        });
       });
     }
 
@@ -1019,8 +1130,12 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
     const manualArea = container.querySelector('#active-manual-input');
     if (manualArea) {
+      if (manualAnswerBuffer && !manualArea.value) {
+        manualArea.value = manualAnswerBuffer;
+      }
       manualArea.addEventListener('input', () => {
         manualAnswerBuffer = manualArea.value;
+        persistRecoverySnapshot();
       });
     }
 
@@ -1049,6 +1164,12 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   }
 
   // Initial Boot
+  if (liveTranscript) {
+    speechEngine.recognizedTranscript = liveTranscript;
+    speechEngine.rawTranscript = liveRawTranscript || liveTranscript;
+  }
+  focusMonitor.start();
+  persistRecoverySnapshot();
   renderInterviewUI();
   startTimer();
   initWebcam();

@@ -5124,6 +5124,384 @@ body.logged-in-app #app.container {
   }
 }
 
+/* ==================== Strict Focus Mode & Proctoring Continuity ==================== */
+
+.iq-focus-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+.iq-focus-modal {
+  width: 100%;
+  max-width: 520px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-left: 4px solid #f59e0b;
+  border-radius: var(--radius-lg);
+  padding: 1.75rem;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.iq-focus-modal.is-repeated {
+  border-color: rgba(244, 63, 94, 0.65);
+  border-left-color: #f43f5e;
+}
+
+.iq-focus-modal.iq-focus-end-modal {
+  border-color: rgba(99, 102, 241, 0.45);
+  border-left-color: #6366f1;
+}
+
+.iq-focus-modal-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.85rem;
+}
+
+.iq-focus-modal-icon {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.iq-focus-modal-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.iq-focus-modal-pill.is-repeated {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+.iq-focus-modal-title {
+  margin: 0 0 0.65rem 0;
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #f8fafc;
+}
+
+.iq-focus-modal-desc {
+  margin: 0 0 1.4rem 0;
+  font-size: 0.94rem;
+  line-height: 1.6;
+  color: #cbd5e1;
+}
+
+.iq-focus-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border: 1px solid #b91c1c;
+  font-weight: 700;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.iq-nav-lock-banner {
+  position: fixed;
+  top: 4.5rem;
+  left: 50%;
+  transform: translateX(-50%) translateY(-10px);
+  z-index: 9995;
+  padding: 0.7rem 1.25rem;
+  border-radius: var(--radius-md);
+  background: #0f172a;
+  color: #fef3c7;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.86rem;
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  max-width: min(92vw, 580px);
+  text-align: center;
+}
+
+.iq-nav-lock-banner.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Report Section: Interview Focus Monitoring */
+.iq-focus-report-card {
+  padding: 1.6rem;
+  margin-bottom: 1.8rem;
+  border-left: 4px solid #f59e0b;
+}
+
+.iq-focus-report-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.iq-focus-report-badge {
+  margin-bottom: 0.3rem;
+}
+
+.iq-focus-report-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.iq-focus-report-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.iq-focus-stat-pill {
+  font-weight: 700;
+}
+
+.iq-focus-stat-pill.is-clean {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.iq-focus-stat-pill.is-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+}
+
+.iq-focus-stat-pill.is-info {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.iq-focus-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.iq-focus-metric-box {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem;
+  text-align: center;
+}
+
+.iq-focus-metric-value {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.iq-focus-metric-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-top: 0.25rem;
+}
+
+.iq-focus-empty-note {
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-sm);
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: #6ee7b7;
+  font-size: 0.84rem;
+  font-weight: 500;
+  margin-bottom: 0.85rem;
+}
+
+.iq-focus-table-wrap {
+  overflow-x: auto;
+  margin-bottom: 0.85rem;
+}
+
+.iq-focus-events-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.iq-focus-events-table th,
+.iq-focus-events-table td {
+  padding: 0.6rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-main);
+}
+
+.iq-focus-events-table th {
+  font-size: 0.73rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  font-weight: 700;
+}
+
+.iq-focus-ack-pill {
+  display: inline-block;
+  padding: 0.16rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.iq-focus-ack-pill.is-ack {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.iq-focus-ack-pill.is-pending {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.iq-focus-report-footnote {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 0.65rem 0.95rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+/* Light Mode Overrides */
+[data-theme="light"] .iq-focus-overlay {
+  background: rgba(15, 23, 42, 0.58);
+}
+
+[data-theme="light"] .iq-focus-modal {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #f59e0b;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+}
+
+[data-theme="light"] .iq-focus-modal.is-repeated {
+  border-color: #e11d48;
+  border-left-color: #e11d48;
+}
+
+[data-theme="light"] .iq-focus-modal.iq-focus-end-modal {
+  border-color: #6366f1;
+  border-left-color: #4f46e5;
+}
+
+[data-theme="light"] .iq-focus-modal-pill {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+
+[data-theme="light"] .iq-focus-modal-pill.is-repeated {
+  background: #ffe4e6;
+  color: #9f1239;
+  border-color: #fda4af;
+}
+
+[data-theme="light"] .iq-focus-modal-title {
+  color: #0f172a;
+}
+
+[data-theme="light"] .iq-focus-modal-desc {
+  color: #334155;
+}
+
+[data-theme="light"] .iq-nav-lock-banner {
+  background: #fffbeb;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+
+[data-theme="light"] .iq-focus-stat-pill.is-clean {
+  background: #d1fae5;
+  color: #065f46;
+  border-color: #6ee7b7;
+}
+
+[data-theme="light"] .iq-focus-stat-pill.is-warn {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+[data-theme="light"] .iq-focus-stat-pill.is-info {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #7dd3fc;
+}
+
+[data-theme="light"] .iq-focus-metric-box {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+[data-theme="light"] .iq-focus-empty-note {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+[data-theme="light"] .iq-focus-ack-pill.is-ack {
+  background: #d1fae5;
+  color: #065f46;
+  border-color: #6ee7b7;
+}
+
+[data-theme="light"] .iq-focus-ack-pill.is-pending {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+[data-theme="light"] .iq-focus-report-footnote {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #475569;
+}
+
+@media (max-width: 768px) {
+  .iq-focus-metrics-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 
 
 

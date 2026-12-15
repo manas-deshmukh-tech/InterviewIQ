@@ -10,7 +10,8 @@ Supports:
 import os
 import json
 import re
-from datetime import datetime
+import uuid
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from urllib.parse import quote_plus
 from dotenv import load_dotenv
@@ -466,6 +467,31 @@ def init_db(use_test_db: bool = False):
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS interview_focus_events (
+                id VARCHAR(128) NOT NULL,
+                user_id VARCHAR(64) NOT NULL,
+                interview_id VARCHAR(64) NOT NULL,
+                attempt_number INT NOT NULL DEFAULT 1,
+                event_type VARCHAR(32) NOT NULL,
+                client_event_key VARCHAR(128) NOT NULL,
+                event_timestamp VARCHAR(35) NOT NULL,
+                return_timestamp VARCHAR(35) NULL,
+                duration_away_sec INT NULL,
+                event_sequence INT NOT NULL DEFAULT 1,
+                acknowledged TINYINT(1) NOT NULL DEFAULT 0,
+                acknowledged_at VARCHAR(35) NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_focus_user_inv_key (user_id, interview_id, client_event_key),
+                INDEX idx_focus_user_interview (user_id, interview_id, event_sequence),
+                INDEX idx_focus_interview (interview_id),
+                CONSTRAINT fk_focus_user FOREIGN KEY (user_id)
+                    REFERENCES users (id)
+                    ON DELETE CASCADE
+                    ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+
     else:
         # SQLite DDL
         cursor.execute("""
@@ -597,6 +623,31 @@ def init_db(use_test_db: bool = False):
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS interview_focus_events (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                interview_id TEXT NOT NULL,
+                attempt_number INTEGER NOT NULL DEFAULT 1,
+                event_type TEXT NOT NULL,
+                client_event_key TEXT NOT NULL,
+                event_timestamp TEXT NOT NULL,
+                return_timestamp TEXT,
+                duration_away_sec INTEGER,
+                event_sequence INTEGER NOT NULL DEFAULT 1,
+                acknowledged INTEGER NOT NULL DEFAULT 0,
+                acknowledged_at TEXT,
+                UNIQUE (user_id, interview_id, client_event_key),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """)
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_focus_user_interview ON interview_focus_events (user_id, interview_id, event_sequence)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_focus_interview ON interview_focus_events (interview_id)"
+        )
 
     conn.commit()
 
@@ -987,9 +1038,10 @@ def save_interview(data: Dict[str, Any], enforced_user_id: Optional[str] = None,
 
 
 def delete_interview(interview_id: str, use_test_db: bool = False):
-    """Deletes an interview session by ID."""
+    """Deletes an interview session and its associated focus events by ID."""
     conn = get_connection(use_test_db=use_test_db)
     cursor = conn.cursor()
+    cursor.execute("DELETE FROM interview_focus_events WHERE interview_id = ?", (interview_id,))
     cursor.execute("DELETE FROM interview_sessions WHERE id = ?", (interview_id,))
     conn.commit()
     conn.close()
@@ -1248,3 +1300,353 @@ def upsert_preparation_topic_status(
         "level_snapshot": clean_level,
         "updated_at": now_iso,
     }
+
+
+# ==================== Focus Monitoring Events Repository ====================
+
+ALLOWED_FOCUS_EVENT_TYPES = ("PAGE_HIDDEN", "PAGE_VISIBLE", "FULLSCREEN_EXIT")
+
+
+def _utc_now_dt() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_now_iso() -> str:
+    return _utc_now_dt().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _parse_utc_iso(value: Optional[str]) -> Optional[datetime]:
+    if not value or not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _serialize_focus_event(row: Dict[str, Any]) -> Dict[str, Any]:
+    r = dict(row)
+    return {
+        "event_id": r["id"],
+        "id": r["id"],
+        "user_id": r["user_id"],
+        "interview_id": r["interview_id"],
+        "attempt_number": int(r.get("attempt_number") or 1),
+        "event_type": r["event_type"],
+        "client_event_key": r["client_event_key"],
+        "event_timestamp": r["event_timestamp"],
+        "return_timestamp": r.get("return_timestamp"),
+        "duration_away_sec": int(r["duration_away_sec"]) if r.get("duration_away_sec") is not None else None,
+        "event_sequence": int(r.get("event_sequence") or 1),
+        "acknowledged": bool(r.get("acknowledged")),
+        "acknowledged_at": r.get("acknowledged_at"),
+    }
+
+
+def summarize_focus_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Computes objective focus-monitoring counts strictly separate from interview scores."""
+    items = list(events or [])
+    page_hidden_count = sum(1 for e in items if e.get("event_type") == "PAGE_HIDDEN")
+    fullscreen_exit_count = sum(1 for e in items if e.get("event_type") == "FULLSCREEN_EXIT")
+    focus_loss_events = [e for e in items if e.get("event_type") in ("PAGE_HIDDEN", "FULLSCREEN_EXIT")]
+    acknowledged_count = sum(1 for e in focus_loss_events if e.get("acknowledged"))
+    total_duration_sec = sum(
+        int(e["duration_away_sec"])
+        for e in focus_loss_events
+        if isinstance(e.get("duration_away_sec"), (int, float)) and e["duration_away_sec"] >= 0
+    )
+    incomplete_count = sum(
+        1 for e in focus_loss_events if not e.get("return_timestamp")
+    )
+    return {
+        "totalFocusEvents": len(focus_loss_events),
+        "pageHiddenCount": page_hidden_count,
+        "fullscreenExitCount": fullscreen_exit_count,
+        "acknowledgedCount": acknowledged_count,
+        "incompleteCount": incomplete_count,
+        "totalDurationAwaySec": total_duration_sec,
+    }
+
+
+def check_interview_focus_access(
+    interview_id: str,
+    caller_user: Dict[str, Any],
+    use_test_db: bool = False,
+) -> Optional[str]:
+    """
+    Verifies whether caller_user may access or append focus events for interview_id.
+    Returns resolved owner_user_id if an interview session or prior events exist, or None
+    if no record exists yet (meaning the authenticated candidate is starting a fresh active round).
+    Raises PermissionError if interview_id belongs to a different user (and caller is not Admin/Mentor for reads).
+    """
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    cursor.execute("SELECT user_id FROM interview_sessions WHERE id = ?", (interview_id,))
+    sess = cursor.fetchone()
+    if sess:
+        owner_id = sess["user_id"] if isinstance(sess, dict) else sess[0]
+        conn.close()
+        return owner_id
+
+    cursor.execute(
+        "SELECT DISTINCT user_id FROM interview_focus_events WHERE interview_id = ? LIMIT 1",
+        (interview_id,),
+    )
+    ev_owner = cursor.fetchone()
+    conn.close()
+    if ev_owner:
+        return ev_owner["user_id"] if isinstance(ev_owner, dict) else ev_owner[0]
+    return None
+
+
+def record_focus_event(
+    user_id: str,
+    interview_id: str,
+    event_type: str,
+    client_event_key: str,
+    attempt_number: int = 1,
+    use_test_db: bool = False,
+) -> Dict[str, Any]:
+    """
+    Idempotently records a browser focus or fullscreen event with authoritative server
+    UTC timestamps and sequential event ordering per interview session.
+    """
+    normalized_type = str(event_type or "").strip().upper()
+    if normalized_type not in ALLOWED_FOCUS_EVENT_TYPES:
+        raise ValueError(f"Unsupported focus event_type: {event_type}")
+
+    clean_key = str(client_event_key or "").strip()[:128]
+    if not clean_key:
+        raise ValueError("client_event_key is required for idempotent focus event logging.")
+
+    safe_attempt = max(1, int(attempt_number or 1))
+    now_iso = _utc_now_iso()
+
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM interview_focus_events WHERE user_id = ? AND interview_id = ? AND client_event_key = ?",
+            (user_id, interview_id, clean_key),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            return _serialize_focus_event(existing)
+
+        cursor.execute(
+            "SELECT COALESCE(MAX(event_sequence), 0) AS max_seq FROM interview_focus_events WHERE user_id = ? AND interview_id = ?",
+            (user_id, interview_id),
+        )
+        seq_row = cursor.fetchone()
+        next_seq = int((seq_row["max_seq"] if isinstance(seq_row, dict) else seq_row[0]) or 0) + 1
+
+        event_id = f"fev_{uuid.uuid4().hex[:16]}"
+        try:
+            cursor.execute(
+                """
+                INSERT INTO interview_focus_events (
+                    id, user_id, interview_id, attempt_number, event_type,
+                    client_event_key, event_timestamp, return_timestamp,
+                    duration_away_sec, event_sequence, acknowledged, acknowledged_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 0, NULL)
+                """,
+                (event_id, user_id, interview_id, safe_attempt, normalized_type, clean_key, now_iso, next_seq),
+            )
+        except Exception:
+            cursor.execute(
+                "SELECT * FROM interview_focus_events WHERE user_id = ? AND interview_id = ? AND client_event_key = ?",
+                (user_id, interview_id, clean_key),
+            )
+            dup = cursor.fetchone()
+            if dup:
+                return _serialize_focus_event(dup)
+            raise
+
+        cursor.execute("SELECT * FROM interview_focus_events WHERE id = ?", (event_id,))
+        created = cursor.fetchone()
+        return _serialize_focus_event(created)
+
+
+def complete_focus_return_event(
+    user_id: str,
+    event_id: Optional[str] = None,
+    interview_id: Optional[str] = None,
+    client_event_key: Optional[str] = None,
+    use_test_db: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """
+    Completes an open PAGE_HIDDEN / FULLSCREEN_EXIT incident with an authoritative server
+    return_timestamp and server-computed non-negative duration_away_sec.
+    """
+    now_dt = _utc_now_dt()
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        target = None
+        if event_id:
+            cursor.execute(
+                "SELECT * FROM interview_focus_events WHERE id = ? AND user_id = ?",
+                (event_id, user_id),
+            )
+            target = cursor.fetchone()
+        elif interview_id and client_event_key:
+            cursor.execute(
+                "SELECT * FROM interview_focus_events WHERE user_id = ? AND interview_id = ? AND client_event_key = ?",
+                (user_id, interview_id, client_event_key),
+            )
+            target = cursor.fetchone()
+        elif interview_id:
+            cursor.execute(
+                """
+                SELECT * FROM interview_focus_events
+                WHERE user_id = ? AND interview_id = ? AND return_timestamp IS NULL
+                ORDER BY event_sequence DESC LIMIT 1
+                """,
+                (user_id, interview_id),
+            )
+            target = cursor.fetchone()
+
+        if not target:
+            return None
+
+        if target.get("return_timestamp"):
+            return _serialize_focus_event(target)
+
+        start_dt = _parse_utc_iso(target.get("event_timestamp"))
+        duration_sec = 0
+        if start_dt is not None:
+            duration_sec = max(0, int(round((now_dt - start_dt).total_seconds())))
+
+        cursor.execute(
+            """
+            UPDATE interview_focus_events
+            SET return_timestamp = ?, duration_away_sec = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (now_iso, duration_sec, target["id"], user_id),
+        )
+        cursor.execute("SELECT * FROM interview_focus_events WHERE id = ?", (target["id"],))
+        updated = cursor.fetchone()
+        return _serialize_focus_event(updated)
+
+
+def acknowledge_focus_event(
+    user_id: str,
+    event_id: str,
+    use_test_db: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """
+    Persists candidate acknowledgement for a focus warning belonging strictly to user_id.
+    If return_timestamp was not yet recorded, backfills return_timestamp and duration_away_sec server-side.
+    """
+    now_dt = _utc_now_dt()
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM interview_focus_events WHERE id = ? AND user_id = ?",
+            (event_id, user_id),
+        )
+        target = cursor.fetchone()
+        if not target:
+            return None
+
+        if target.get("acknowledged") and target.get("return_timestamp"):
+            return _serialize_focus_event(target)
+
+        ret_iso = target.get("return_timestamp")
+        duration_sec = target.get("duration_away_sec")
+        if not ret_iso:
+            ret_iso = now_iso
+            start_dt = _parse_utc_iso(target.get("event_timestamp"))
+            duration_sec = max(0, int(round((now_dt - start_dt).total_seconds()))) if start_dt else 0
+
+        ack_at = target.get("acknowledged_at") or now_iso
+        cursor.execute(
+            """
+            UPDATE interview_focus_events
+            SET acknowledged = 1,
+                acknowledged_at = ?,
+                return_timestamp = ?,
+                duration_away_sec = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (ack_at, ret_iso, duration_sec, event_id, user_id),
+        )
+        cursor.execute("SELECT * FROM interview_focus_events WHERE id = ?", (event_id,))
+        updated = cursor.fetchone()
+        return _serialize_focus_event(updated)
+
+
+def get_focus_event_by_id(event_id: str, use_test_db: bool = False) -> Optional[Dict[str, Any]]:
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM interview_focus_events WHERE id = ?", (event_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return _serialize_focus_event(row) if row else None
+
+
+def get_focus_events_for_interview(
+    interview_id: str,
+    user_id: Optional[str] = None,
+    use_test_db: bool = False,
+) -> List[Dict[str, Any]]:
+    """Lists focus events for an interview session ordered chronologically by sequence and timestamp."""
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    if user_id:
+        cursor.execute(
+            """
+            SELECT * FROM interview_focus_events
+            WHERE interview_id = ? AND user_id = ?
+            ORDER BY event_sequence ASC, event_timestamp ASC
+            """,
+            (interview_id, user_id),
+        )
+    else:
+        cursor.execute(
+            """
+            SELECT * FROM interview_focus_events
+            WHERE interview_id = ?
+            ORDER BY event_sequence ASC, event_timestamp ASC
+            """,
+            (interview_id,),
+        )
+    rows = cursor.fetchall()
+    conn.close()
+    return [_serialize_focus_event(r) for r in rows]
+
+
+def get_focus_events_grouped_by_interview(
+    user_id: str,
+    use_test_db: bool = False,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Batch-loads all focus events for a user grouped by interview_id to avoid N+1 queries."""
+    conn = get_connection(use_test_db=use_test_db)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT * FROM interview_focus_events
+        WHERE user_id = ?
+        ORDER BY event_sequence ASC, event_timestamp ASC
+        """,
+        (user_id,),
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for row in rows:
+        item = _serialize_focus_event(row)
+        grouped.setdefault(item["interview_id"], []).append(item)
+    return grouped

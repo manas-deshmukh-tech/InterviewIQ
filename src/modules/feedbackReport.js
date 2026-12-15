@@ -1,5 +1,6 @@
 import confetti from 'canvas-confetti';
 import { getSessionScore } from './interviewGrouping.js';
+import { fetchInterviewFocusEvents, renderFocusMonitoringSectionHtml } from './focusMonitor.js';
 
 export function renderFeedbackReport(container, rawReport, onReturnHome, onRetakeInterview) {
   const nested = (rawReport && typeof rawReport.report === 'object') ? rawReport.report : {};
@@ -83,6 +84,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
 
   // Tab state: number (0 to answers.length - 1) or 'all'
   let selectedTab = 0;
+  let fetchedFocusData = null;
 
   function getScoreColor(score) {
     if (typeof score !== 'number') return '#94a3b8';
@@ -507,6 +509,10 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           </div>
         </div>
 
+        <div id="focus-monitoring-report-mount">
+          ${renderFocusMonitoringSectionHtml(report, fetchedFocusData)}
+        </div>
+
         <!-- ========================================================
              CHRONOLOGICAL ATTEMPT PROGRESSION & COMPARISON
              ======================================================== -->
@@ -813,4 +819,17 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
   }
 
   render();
+
+  if (report?.id) {
+    void fetchInterviewFocusEvents(report.id).then((res) => {
+      if (!res?.success) return;
+      fetchedFocusData = res;
+      report.focusEvents = res.events;
+      report.focusSummary = res.summary;
+      const mount = container.querySelector('#focus-monitoring-report-mount');
+      if (mount) {
+        mount.innerHTML = renderFocusMonitoringSectionHtml(report, fetchedFocusData);
+      }
+    });
+  }
 }

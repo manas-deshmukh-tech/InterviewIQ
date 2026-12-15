@@ -59,6 +59,20 @@ def run_migration():
         [dict(r) for r in sqlite_cursor.execute("SELECT * FROM preparation_progress").fetchall()]
         if has_prep_table else []
     )
+    has_focus_table = sqlite_cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='interview_focus_events'"
+    ).fetchone()
+    focus_source = (
+        [dict(r) for r in sqlite_cursor.execute("SELECT * FROM interview_focus_events").fetchall()]
+        if has_focus_table else []
+    )
+    has_focus_table = sqlite_cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='interview_focus_events'"
+    ).fetchone()
+    focus_source = (
+        [dict(r) for r in sqlite_cursor.execute("SELECT * FROM interview_focus_events").fetchall()]
+        if has_focus_table else []
+    )
 
     print(f"[SOURCE CHECK] SQLite database loaded from {SQLITE_PATH}")
     print(f"  - Users to migrate:              {len(users_source)}")
@@ -192,6 +206,31 @@ def run_migration():
                     ON UPDATE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS interview_focus_events (
+                id VARCHAR(128) NOT NULL,
+                user_id VARCHAR(64) NOT NULL,
+                interview_id VARCHAR(64) NOT NULL,
+                attempt_number INT NOT NULL DEFAULT 1,
+                event_type VARCHAR(32) NOT NULL,
+                client_event_key VARCHAR(128) NOT NULL,
+                event_timestamp VARCHAR(35) NOT NULL,
+                return_timestamp VARCHAR(35) NULL,
+                duration_away_sec INT NULL,
+                event_sequence INT NOT NULL DEFAULT 1,
+                acknowledged TINYINT(1) NOT NULL DEFAULT 0,
+                acknowledged_at VARCHAR(35) NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_focus_user_inv_key (user_id, interview_id, client_event_key),
+                INDEX idx_focus_user_interview (user_id, interview_id, event_sequence),
+                INDEX idx_focus_interview (interview_id),
+                CONSTRAINT fk_focus_user FOREIGN KEY (user_id)
+                    REFERENCES users (id)
+                    ON DELETE CASCADE
+                    ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
         mysql_conn.commit()
         print("[SCHEMA] MySQL tables verified.")
 
@@ -297,6 +336,35 @@ def run_migration():
                 ))
             mysql_conn.commit()
             print(f"[MIGRATION] Successfully transferred {len(prep_source)} preparation progress rows.")
+
+    # 6c. Migrate Interview Focus Events (if present in SQLite)
+    if focus_source:
+        with mysql_conn.cursor() as cur:
+            print("\n[MIGRATION] Migrating Interview Focus Events...")
+            for fe in focus_source:
+                cur.execute("""
+                    INSERT INTO interview_focus_events (
+                        id, user_id, interview_id, attempt_number, event_type,
+                        client_event_key, event_timestamp, return_timestamp,
+                        duration_away_sec, event_sequence, acknowledged, acknowledged_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                        return_timestamp = VALUES(return_timestamp),
+                        duration_away_sec = VALUES(duration_away_sec),
+                        acknowledged = VALUES(acknowledged),
+                        acknowledged_at = VALUES(acknowledged_at)
+                """, (
+                    fe["id"], fe["user_id"], fe["interview_id"],
+                    int(fe.get("attempt_number") or 1), fe["event_type"],
+                    fe["client_event_key"], fe["event_timestamp"],
+                    fe.get("return_timestamp"), fe.get("duration_away_sec"),
+                    int(fe.get("event_sequence") or 1),
+                    1 if fe.get("acknowledged") else 0,
+                    fe.get("acknowledged_at"),
+                ))
+            mysql_conn.commit()
+            print(f"[MIGRATION] Successfully transferred {len(focus_source)} focus monitoring events.")
 
     # 7. Post-Migration Verification Suite
     print("\n" + "=" * 70)
