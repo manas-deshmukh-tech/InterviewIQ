@@ -152,3 +152,24 @@ export function setTranscriptBoxState(transcriptEl, mode, text) {
     transcriptEl.textContent = text;
   }
 }
+
+export function renderSpeechLangOptionsHTML(selectedLang = 'en-IN', langs = []) {
+  return (langs || [])
+    .map((item) => {
+      const sel = item.code === selectedLang ? ' selected' : '';
+      return `<option value="${item.code}"${sel}>${item.label}</option>`;
+    })
+    .join('');
+}
+
+export function setSpeechWarningState(warningEl, message) {
+  if (!warningEl) return;
+  const clean = String(message || '').trim();
+  if (clean) {
+    warningEl.textContent = clean;
+    warningEl.style.display = 'block';
+  } else {
+    warningEl.textContent = '';
+    warningEl.style.display = 'none';
+  }
+}

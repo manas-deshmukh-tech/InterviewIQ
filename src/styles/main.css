@@ -4369,6 +4369,55 @@ body.logged-in-app #app.container {
   font-weight: 500;
 }
 
+.active-lang-select,
+.active-edit-transcript-btn {
+  font-size: 0.64rem;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 0.14rem 0.4rem;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  cursor: pointer;
+  line-height: 1.25;
+}
+
+.active-lang-select:hover,
+.active-edit-transcript-btn:hover {
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #f8fafc;
+}
+
+[data-theme="light"] .active-lang-select,
+[data-theme="light"] .active-edit-transcript-btn {
+  background: #ffffff;
+  color: #123B4B;
+  border-color: #B8DDE8;
+}
+
+[data-theme="light"] .active-lang-select:hover,
+[data-theme="light"] .active-edit-transcript-btn:hover {
+  border-color: #0284c7;
+  color: #0369a1;
+}
+
+.active-speech-warning {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 6px;
+  padding: 0.3rem 0.55rem;
+  margin-bottom: 0.4rem;
+}
+
+[data-theme="light"] .active-speech-warning {
+  color: #92400E;
+  background: #FEF3C7;
+  border-color: #FCD34D;
+}
+
 .active-speaking-status {
   font-size: 0.85rem;
   color: #38bdf8;
