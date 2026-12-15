@@ -9,6 +9,18 @@ import {
   setTranscriptBoxState
 } from './liveInterviewUI.js';
 import { INTERVIEWERS } from '../data/questionBank.js';
+import {
+  createFocusMonitor,
+  requestInterviewFullscreen,
+  exitInterviewFullscreen,
+  createDemoSessionBackend,
+  completeDemoSessionBackend,
+  fetchDemoFocusEvents,
+  saveActiveDemoState,
+  clearActiveDemoState,
+  renderFocusMonitoringSectionHtml,
+  summarizeFocusEventsLocal
+} from './focusMonitor.js';
 
 // 3 fixed demo questions with comprehensive ideal answers and concept keywords
 const DEMO_QUESTIONS = [
@@ -113,35 +125,50 @@ export function selectRandomDemoInterviewer(interviewers = INTERVIEWERS, randomF
 export function createDemoSessionState(options = {}) {
   const {
     existingSession = null,
+    _recoveryState = null,
     forceNew = false,
     interviewers = INTERVIEWERS,
     randomFn = Math.random
   } = options || {};
 
-  if (existingSession && !forceNew && existingSession.interviewer) {
+  const sourceSession = existingSession || _recoveryState;
+
+  if (sourceSession && !forceNew && sourceSession.interviewer) {
     return {
-      interviewer: buildDemoInterviewerProfile(existingSession.interviewer),
-      phase: existingSession.phase || 'intro',
-      currentQIndex: Number.isInteger(existingSession.currentQIndex) ? existingSession.currentQIndex : 0,
-      interviewState: existingSession.interviewState || 'INTERVIEWER_SPEAKING',
-      liveTranscript: existingSession.liveTranscript || '',
-      manualAnswerBuffer: existingSession.manualAnswerBuffer || '',
-      roundAnswers: Array.isArray(existingSession.roundAnswers) ? [...existingSession.roundAnswers] : [],
-      answerMode: existingSession.answerMode || 'auto',
-      remainingSeconds: Number.isFinite(existingSession.remainingSeconds) ? existingSession.remainingSeconds : 5 * 60
+      demoSessionId: sourceSession.demoSessionId || `demo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      demoToken: sourceSession.demoToken || null,
+      interviewer: buildDemoInterviewerProfile(sourceSession.interviewer),
+      phase: sourceSession.phase || 'intro',
+      currentQIndex: Number.isInteger(sourceSession.currentQIndex) ? sourceSession.currentQIndex : 0,
+      interviewState: sourceSession.interviewState || 'INTERVIEWER_SPEAKING',
+      liveTranscript: sourceSession.liveTranscript || '',
+      liveRawTranscript: sourceSession.liveRawTranscript || '',
+      manualAnswerBuffer: sourceSession.manualAnswerBuffer || '',
+      roundAnswers: Array.isArray(sourceSession.roundAnswers) ? [...sourceSession.roundAnswers] : [],
+      answerMode: sourceSession.answerMode || 'auto',
+      remainingSeconds: Number.isFinite(sourceSession.remainingSeconds) ? sourceSession.remainingSeconds : 5 * 60,
+      focusWarningCount: Number(sourceSession.focusWarningCount) || 0,
+      focusEvents: Array.isArray(sourceSession.focusEvents) ? [...sourceSession.focusEvents] : [],
+      pendingWarningEvent: sourceSession.pendingWarningEvent || null
     };
   }
 
   return {
+    demoSessionId: `demo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    demoToken: null,
     interviewer: selectRandomDemoInterviewer(interviewers, randomFn),
     phase: 'intro',
     currentQIndex: 0,
     interviewState: 'INTERVIEWER_SPEAKING',
     liveTranscript: '',
+    liveRawTranscript: '',
     manualAnswerBuffer: '',
     roundAnswers: [],
     answerMode: 'auto',
-    remainingSeconds: 5 * 60
+    remainingSeconds: 5 * 60,
+    focusWarningCount: 0,
+    focusEvents: [],
+    pendingWarningEvent: null
   };
 }
 
@@ -266,16 +293,23 @@ class HumanAvatarController {
 export function renderDemoInterview(container, onSignUp, onGoHome, options = {}) {
   const sessionState = createDemoSessionState(options);
   const sessionInterviewer = sessionState.interviewer;
+  let demoSessionId = sessionState.demoSessionId;
+  let demoToken = sessionState.demoToken;
   let phase = sessionState.phase; // 'intro' | 'interview' | 'report'
   let currentQIndex = sessionState.currentQIndex;
   let interviewState = sessionState.interviewState;
   let liveTranscript = sessionState.liveTranscript;
-  let liveRawTranscript = '';
+  let liveRawTranscript = sessionState.liveRawTranscript || '';
   let manualAnswerBuffer = sessionState.manualAnswerBuffer;
-  let speechPaused = false;
+  let speechPaused = Boolean(liveTranscript);
+  let speechWasInterruptedByFocus = false;
   let speechWarning = '';
+  let isFinishing = false;
   let roundAnswers = sessionState.roundAnswers;
   let answerMode = sessionState.answerMode; // 'auto' (direct auto-listen) | 'manual' (click to speak)
+  let demoFocusEventsSnapshot = Array.isArray(sessionState.focusEvents) ? [...sessionState.focusEvents] : [];
+  let fetchedDemoFocusData = null;
+  const onPhaseChange = typeof options?.onPhaseChange === 'function' ? options.onPhaseChange : null;
   const speechEngine = new SpeechEngine();
   let timerInterval = null;
   let introSpeechTimer = null;
@@ -300,6 +334,79 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   let demoCanvasCtx = null;
   let demoLastLuma = null;
   let demoTelemetryInterval = null;
+
+  function persistDemoRecoverySnapshot() {
+    if (phase !== 'interview' || isFinishing) return;
+    const focusSnap = focusMonitor ? focusMonitor.getState() : { warningCount: 0, focusEvents: [], pendingWarningEvent: null };
+    saveActiveDemoState({
+      demoSessionId,
+      demoToken,
+      interviewer: sessionInterviewer,
+      currentQIndex,
+      roundAnswers,
+      answerMode,
+      remainingSeconds,
+      liveTranscript,
+      liveRawTranscript,
+      manualAnswerBuffer,
+      focusWarningCount: focusSnap.warningCount,
+      focusEvents: focusSnap.focusEvents,
+      pendingWarningEvent: focusSnap.pendingWarningEvent
+    });
+  }
+
+  function refreshDemoFocusStatusPill(count = 0) {
+    const pill = container.querySelector('#demo-focus-status-pill');
+    if (!pill) return;
+    if (count > 0) {
+      pill.className = 'badge badge-amber';
+      pill.textContent = `⚠ Focus Events: ${count}`;
+    } else {
+      pill.className = 'badge badge-emerald';
+      pill.textContent = '🔒 Focus Mode Active';
+    }
+  }
+
+  const focusMonitor = createFocusMonitor({
+    interviewId: demoSessionId,
+    attemptNumber: 1,
+    userId: 'demo_guest',
+    sessionMode: 'demo',
+    demoToken,
+    initialCount: sessionState.focusWarningCount || 0,
+    initialEvents: demoFocusEventsSnapshot,
+    initialPendingEvent: sessionState.pendingWarningEvent || null,
+    fetchFn: options?.fetchFn || globalThis?.fetch,
+    hostContainer: document.body,
+    onFocusLost: () => {
+      if (interviewState === 'RECORDING' && speechEngine.isListening) {
+        speechWasInterruptedByFocus = true;
+        speechPaused = true;
+        speechEngine.pauseCandidateRecording().catch(() => {});
+        interviewState = 'WAITING_FOR_ANSWER';
+        updateUIState();
+      }
+      persistDemoRecoverySnapshot();
+    },
+    onFocusRestored: () => {
+      const snap = focusMonitor.getState();
+      demoFocusEventsSnapshot = snap.focusEvents;
+      refreshDemoFocusStatusPill(snap.warningCount);
+      persistDemoRecoverySnapshot();
+      if (speechWasInterruptedByFocus && answerMode === 'auto' && !speechEngine.isListening) {
+        speechWasInterruptedByFocus = false;
+        focusMonitor.suppressTemporarily(1200);
+        void startRecording();
+      } else {
+        speechWasInterruptedByFocus = false;
+      }
+    },
+    onWarningCountChange: (newCount, allEvents) => {
+      demoFocusEventsSnapshot = allEvents;
+      refreshDemoFocusStatusPill(newCount);
+      persistDemoRecoverySnapshot();
+    }
+  });
 
   // Inject CSS styles once
   if (!document.getElementById('demo-human-avatar-styles')) {
@@ -376,6 +483,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   async function initWebcam() {
     try {
       if (!videoStream) {
+        focusMonitor.suppressTemporarily(1800);
         videoStream = await navigator.mediaDevices.getUserMedia({
           video: { width: 480, height: 360, facingMode: 'user' },
           audio: false
@@ -573,8 +681,34 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     avatarController = new HumanAvatarController(container, speechEngine, sessionInterviewer.id);
 
     container.querySelector('#demo-start-btn').addEventListener('click', () => {
+      void requestInterviewFullscreen(document.documentElement);
       phase = 'interview';
       sessionState.phase = 'interview';
+      if (onPhaseChange) onPhaseChange('interview', sessionState);
+
+      focusMonitor.start();
+      persistDemoRecoverySnapshot();
+
+      void createDemoSessionBackend({
+        interviewerId: sessionInterviewer.id,
+        attemptNumber: 1,
+        fetchFn: options?.fetchFn || globalThis?.fetch
+      }).then((res) => {
+        if (res?.demoSessionId) {
+          demoSessionId = res.demoSessionId;
+          sessionState.demoSessionId = demoSessionId;
+        }
+        if (res?.demoToken) {
+          demoToken = res.demoToken;
+          sessionState.demoToken = demoToken;
+        }
+        focusMonitor.setSessionCredentials({
+          nextInterviewId: demoSessionId,
+          nextDemoToken: demoToken
+        });
+        persistDemoRecoverySnapshot();
+      });
+
       renderInterviewUI();
       startTimer();
       initWebcam();
@@ -593,6 +727,9 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     });
 
     container.querySelector('#demo-back-btn').addEventListener('click', () => {
+      focusMonitor.stop();
+      clearActiveDemoState();
+      if (onPhaseChange) onPhaseChange('exited', sessionState);
       document.body.classList.remove('interview-no-scroll');
       document.documentElement.classList.remove('interview-no-scroll');
       if (introSpeechTimer) clearTimeout(introSpeechTimer);
@@ -630,9 +767,12 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         el.textContent = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
         if (remainingSeconds <= 60) el.style.color = '#fda4af';
       }
+      if (remainingSeconds % 5 === 0) {
+        persistDemoRecoverySnapshot();
+      }
       if (remainingSeconds <= 0) {
         clearInterval(timerInterval);
-        finishDemo();
+        finishDemo('completed');
       }
     }, 1000);
   }
@@ -668,6 +808,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     }
 
     setSpeechWarningState(container.querySelector('#demo-speech-warning'), '');
+    focusMonitor.suppressTemporarily(1800);
 
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
@@ -751,6 +892,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     speechEngine.reset();
 
     if (currentQIndex < DEMO_QUESTIONS.length) {
+      persistDemoRecoverySnapshot();
       renderInterviewUI();
       const manualInput = container.querySelector('#demo-manual-input');
       if (manualInput) manualInput.value = '';
@@ -758,11 +900,20 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       setTranscriptBoxState(transcriptBox, 'standby', 'Microphone will capture speech here when you begin speaking...');
       speakCurrentQuestion();
     } else {
-      finishDemo();
+      finishDemo('completed');
     }
   }
 
-  function finishDemo() {
+  function finishDemo(completionStatus = 'completed') {
+    if (isFinishing) return;
+    isFinishing = true;
+
+    const focusSnap = focusMonitor.getState();
+    demoFocusEventsSnapshot = [...focusSnap.focusEvents];
+    focusMonitor.stop();
+    clearActiveDemoState();
+    void exitInterviewFullscreen(document);
+
     document.body.classList.remove('interview-no-scroll');
     document.documentElement.classList.remove('interview-no-scroll');
     speechEngine.stopSpeaking();
@@ -773,7 +924,26 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     stopWebcam();
     phase = 'report';
     sessionState.phase = 'report';
+    if (onPhaseChange) onPhaseChange('report', sessionState);
     renderReport();
+
+    if (demoSessionId && demoToken) {
+      void completeDemoSessionBackend(demoSessionId, demoToken, {
+        status: completionStatus,
+        fetchFn: options?.fetchFn || globalThis?.fetch
+      }).then((res) => {
+        if (!res?.success) return;
+        fetchedDemoFocusData = res;
+        demoFocusEventsSnapshot = Array.isArray(res.events) ? res.events : demoFocusEventsSnapshot;
+        const mount = container.querySelector('#demo-focus-monitoring-mount');
+        if (mount) {
+          mount.innerHTML = renderFocusMonitoringSectionHtml(
+            { focusEvents: demoFocusEventsSnapshot, focusSummary: res.summary },
+            fetchedDemoFocusData
+          );
+        }
+      });
+    }
   }
 
   // Updates buttons and banners without destroying avatar canvas/event bindings
@@ -924,6 +1094,9 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
             <span style="font-size: 0.7rem; color: var(--text-muted); font-weight: 500;">• Question ${qNum} of ${totalQ}</span>
           </div>
           <div style="display: flex; align-items: center; gap: 0.65rem;">
+            <span id="demo-focus-status-pill" class="badge ${focusMonitor.getState().warningCount > 0 ? 'badge-amber' : 'badge-emerald'}" style="font-size: 0.62rem; padding: 0.16rem 0.5rem;">
+              ${focusMonitor.getState().warningCount > 0 ? `⚠ Focus Events: ${focusMonitor.getState().warningCount}` : '🔒 Focus Mode Active'}
+            </span>
             <div class="active-interview-timer-box">
               <span class="active-interview-timer-label">Time</span>
               <span id="demo-timer" style="font-family: var(--font-mono); font-size: 0.82rem; font-weight: 700; color: var(--secondary);">
@@ -931,7 +1104,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
               </span>
             </div>
             <button type="button" id="demo-end-btn" class="btn btn-secondary btn-sm active-abort-btn">
-              End Simulation
+              End Demo
             </button>
           </div>
         </div>
@@ -1109,9 +1282,16 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     const endBtn = container.querySelector('#demo-end-btn');
     if (endBtn) {
       endBtn.addEventListener('click', () => {
-        if (roundAnswers.length > 0 || confirm('End this demo round early?')) {
-          finishDemo();
-        }
+        focusMonitor.openEndConfirmationModal({
+          answeredCount: roundAnswers.length,
+          totalQuestions: DEMO_QUESTIONS.length,
+          badgeLabel: 'End Free Demo?',
+          titleLabel: 'End Free Demo Session Early?',
+          confirmLabel: 'Confirm End Demo',
+          onConfirmEnd: () => {
+            finishDemo('ended_early');
+          }
+        });
       });
     }
 
@@ -1138,8 +1318,12 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
     const demoManualArea = container.querySelector('#demo-manual-input');
     if (demoManualArea) {
+      if (manualAnswerBuffer && !demoManualArea.value) {
+        demoManualArea.value = manualAnswerBuffer;
+      }
       demoManualArea.addEventListener('input', () => {
         manualAnswerBuffer = demoManualArea.value;
+        persistDemoRecoverySnapshot();
       });
     }
 
@@ -1247,11 +1431,11 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     const scoreColor = combinedScore >= 80 ? '#10b981' : combinedScore >= 60 ? '#f59e0b' : '#ef4444';
     const scoreLabel = !hasAttemptedAnswers ? 'Unattempted / Incomplete' : combinedScore >= 80 ? 'Excellent Performance!' : combinedScore >= 60 ? 'Solid Foundation!' : 'Needs Preparation';
 
-    document.body.classList.add('interview-no-scroll');
-    document.documentElement.classList.add('interview-no-scroll');
+    document.body.classList.remove('interview-no-scroll');
+    document.documentElement.classList.remove('interview-no-scroll');
 
     container.innerHTML = `
-      <div class="demo-fade-in-up demo-interview-viewport" style="max-width: 1240px; margin: 0 auto; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; padding: 0.3rem 0.5rem; box-sizing: border-box;">
+      <div class="demo-fade-in-up demo-report-viewport" style="max-width: 1240px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 0.75rem; padding: 0.75rem 0.5rem 2rem; box-sizing: border-box;">
 
         <!-- 1. HEADER SECTION -->
         <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.85rem; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: var(--radius-md); backdrop-filter: blur(8px); flex-shrink: 0; margin-bottom: 0.55rem;">
@@ -1428,6 +1612,17 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           </div>
         </div>
 
+        <!-- FOCUS MONITORING SECTION (SEPARATE FROM DEMO SCORE) -->
+        <div id="demo-focus-monitoring-mount">
+          ${renderFocusMonitoringSectionHtml(
+            {
+              focusEvents: demoFocusEventsSnapshot,
+              focusSummary: fetchedDemoFocusData?.summary || summarizeFocusEventsLocal(demoFocusEventsSnapshot)
+            },
+            fetchedDemoFocusData
+          )}
+        </div>
+
         <!-- 4. HORIZONTAL FULL-SCALE INTERVIEW MASTERY BANNER -->
         <div class="glass-card" style="padding: 0.85rem 1.4rem; border: 1.5px solid rgba(99,102,241,0.45); background: linear-gradient(135deg, rgba(99,102,241,0.15) 0%, rgba(14,165,233,0.1) 100%); flex-shrink: 0; display: flex; flex-direction: column; gap: 0.55rem; border-radius: var(--radius-md); box-shadow: 0 8px 30px -8px rgba(99,102,241,0.25);">
           
@@ -1497,18 +1692,48 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
   // ──── BOOT ────
   sessionState.cleanup = () => {
+    focusMonitor.stop();
     if (introSpeechTimer) clearTimeout(introSpeechTimer);
     if (timerInterval) clearInterval(timerInterval);
     if (avatarController) avatarController.destroy();
     stopWebcam();
   };
+  sessionState.focusMonitor = focusMonitor;
 
   if (phase === 'report') {
+    if (onPhaseChange) onPhaseChange('report', sessionState);
     renderReport();
+    if (demoSessionId && demoToken) {
+      void fetchDemoFocusEvents(demoSessionId, demoToken, {
+        fetchFn: options?.fetchFn || globalThis?.fetch
+      }).then((res) => {
+        if (!res?.success) return;
+        fetchedDemoFocusData = res;
+        demoFocusEventsSnapshot = Array.isArray(res.events) ? res.events : demoFocusEventsSnapshot;
+        const mount = container.querySelector('#demo-focus-monitoring-mount');
+        if (mount) {
+          mount.innerHTML = renderFocusMonitoringSectionHtml(
+            { focusEvents: demoFocusEventsSnapshot, focusSummary: res.summary },
+            fetchedDemoFocusData
+          );
+        }
+      });
+    }
   } else if (phase === 'interview') {
+    if (liveTranscript) {
+      speechEngine.recognizedTranscript = liveTranscript;
+      speechEngine.rawTranscript = liveRawTranscript || liveTranscript;
+    }
+    focusMonitor.start();
+    if (onPhaseChange) onPhaseChange('interview', sessionState);
     renderInterviewUI();
     updateUIState();
+    if (options?._recoveryState) {
+      startTimer();
+      speakCurrentQuestion();
+    }
   } else {
+    if (onPhaseChange) onPhaseChange('intro', sessionState);
     renderIntro();
   }
 
