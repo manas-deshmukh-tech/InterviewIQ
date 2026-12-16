@@ -21,12 +21,6 @@ import {
   renderFocusMonitoringSectionHtml,
   summarizeFocusEventsLocal
 } from './focusMonitor.js';
-import {
-  createCandidateVerificationController,
-  fetchDemoVerificationEvents,
-  renderCandidateVerificationSectionHtml,
-  summarizeVerificationEventsLocal
-} from './candidateVerification.js';
 
 // 3 fixed demo questions with comprehensive ideal answers and concept keywords
 const DEMO_QUESTIONS = [
@@ -155,9 +149,7 @@ export function createDemoSessionState(options = {}) {
       remainingSeconds: Number.isFinite(sourceSession.remainingSeconds) ? sourceSession.remainingSeconds : 5 * 60,
       focusWarningCount: Number(sourceSession.focusWarningCount) || 0,
       focusEvents: Array.isArray(sourceSession.focusEvents) ? [...sourceSession.focusEvents] : [],
-      pendingWarningEvent: sourceSession.pendingWarningEvent || null,
-      verificationConsent: sourceSession.verificationConsent !== false,
-      verificationEvents: Array.isArray(sourceSession.verificationEvents) ? [...sourceSession.verificationEvents] : []
+      pendingWarningEvent: sourceSession.pendingWarningEvent || null
     };
   }
 
@@ -176,9 +168,7 @@ export function createDemoSessionState(options = {}) {
     remainingSeconds: 5 * 60,
     focusWarningCount: 0,
     focusEvents: [],
-    pendingWarningEvent: null,
-    verificationConsent: true,
-    verificationEvents: []
+    pendingWarningEvent: null
   };
 }
 
@@ -319,9 +309,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   let answerMode = sessionState.answerMode; // 'auto' (direct auto-listen) | 'manual' (click to speak)
   let demoFocusEventsSnapshot = Array.isArray(sessionState.focusEvents) ? [...sessionState.focusEvents] : [];
   let fetchedDemoFocusData = null;
-  let verificationConsent = sessionState.verificationConsent !== false;
-  let demoVerificationEventsSnapshot = Array.isArray(sessionState.verificationEvents) ? [...sessionState.verificationEvents] : [];
-  let fetchedDemoVerificationData = null;
   const onPhaseChange = typeof options?.onPhaseChange === 'function' ? options.onPhaseChange : null;
   const speechEngine = new SpeechEngine();
   let timerInterval = null;
@@ -364,39 +351,9 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       manualAnswerBuffer,
       focusWarningCount: focusSnap.warningCount,
       focusEvents: focusSnap.focusEvents,
-      pendingWarningEvent: focusSnap.pendingWarningEvent,
-      verificationConsent,
-      verificationEvents: candidateVerification ? candidateVerification.getEvents() : demoVerificationEventsSnapshot
+      pendingWarningEvent: focusSnap.pendingWarningEvent
     });
   }
-
-  function refreshDemoVerificationStatusPill() {
-    const pill = container.querySelector('#demo-verification-status-pill');
-    if (!pill || !candidateVerification) return;
-    const summary = candidateVerification.getSummary();
-    if (!verificationConsent) {
-      pill.className = 'badge badge-purple';
-      pill.textContent = '🛡️ Verification Off';
-    } else if (summary?.potentialMismatchCount > 0 || summary?.faceNotDetectedCount > 0 || summary?.multipleFacesCount > 0) {
-      pill.className = 'badge badge-amber';
-      pill.textContent = '🛡️ Verification Review Signal';
-    } else {
-      pill.className = 'badge badge-cyan';
-      pill.textContent = '🛡️ Presence Verified';
-    }
-  }
-
-  const candidateVerification = createCandidateVerificationController({
-    interviewId: demoSessionId,
-    attemptNumber: 1,
-    userId: 'demo_guest',
-    sessionMode: 'demo',
-    demoToken,
-    consentGranted: verificationConsent,
-    initialEvents: demoVerificationEventsSnapshot,
-    fetchFn: options?.fetchFn || globalThis?.fetch,
-    onStatusChange: () => refreshDemoVerificationStatusPill()
-  });
 
   function refreshDemoFocusStatusPill(count = 0) {
     const pill = container.querySelector('#demo-focus-status-pill');
@@ -422,7 +379,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     fetchFn: options?.fetchFn || globalThis?.fetch,
     hostContainer: document.body,
     onFocusLost: () => {
-      candidateVerification.setPhase('PAUSED');
       if (interviewState === 'RECORDING' && speechEngine.isListening) {
         speechWasInterruptedByFocus = true;
         speechPaused = true;
@@ -443,9 +399,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         void startRecording();
       } else {
         speechWasInterruptedByFocus = false;
-        if (interviewState === 'RECORDING' || interviewState === 'WAITING_FOR_ANSWER') {
-          candidateVerification.setPhase('CANDIDATE_ANSWER');
-        }
       }
     },
     onWarningCountChange: (newCount, allEvents) => {
@@ -544,7 +497,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       }
     } catch (e) {
       console.warn('Webcam permission not granted:', e);
-      candidateVerification.markCameraUnavailable('Camera permission denied or unavailable.');
       const videoEl = container.querySelector('#demo-webcam-video');
       if (videoEl) videoEl.style.display = 'none';
       const fallback = container.querySelector('#demo-webcam-fallback');
@@ -584,7 +536,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       if (!videoEl || !videoStream || videoEl.videoWidth === 0 || videoEl.paused) {
         videoAnalysisData.cameraActive = false;
         const noVideo = demoFaceEngine.handleNoVideoFrame();
-        candidateVerification.ingestFaceFrame(noVideo);
         renderFaceAlertOverlay(videoBoxEl, noVideo);
         updateVideoMetrics(noVideo);
         return;
@@ -593,20 +544,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       try {
         videoAnalysisData.cameraActive = true;
         const faceResult = await demoFaceEngine.analyzeFrame(videoEl, demoCanvas, demoCanvasCtx);
-        let pixelSample = null;
-        if (demoCanvasCtx && demoCanvas) {
-          try {
-            const rawImg = demoCanvasCtx.getImageData(0, 0, demoCanvas.width || 64, demoCanvas.height || 48);
-            pixelSample = {
-              pixels: rawImg.data,
-              width: demoCanvas.width || 64,
-              height: demoCanvas.height || 48
-            };
-          } catch {
-            pixelSample = null;
-          }
-        }
-        candidateVerification.ingestFaceFrame(faceResult, pixelSample);
         renderFaceAlertOverlay(videoBoxEl, faceResult);
 
         videoAnalysisData.faceDetected = faceResult.faceDetected;
@@ -628,7 +565,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         updateVideoMetrics(faceResult);
       } catch (e) {
         const errResult = demoFaceEngine.handleNoVideoFrame();
-        candidateVerification.ingestFaceFrame(errResult);
         updateVideoMetrics(errResult);
       }
     }, 1200);
@@ -727,17 +663,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           `).join('')}
         </div>
 
-        <!-- Consent & Privacy Disclosure -->
-        <div class="iq-ver-consent-card iq-ver-demo-consent-card" style="max-width: 820px; width: 100%; margin: 0 auto; text-align: left; flex-shrink: 0;">
-          <label for="demo-verification-consent" class="iq-ver-consent-label">
-            <input type="checkbox" id="demo-verification-consent" class="iq-ver-consent-checkbox" ${verificationConsent ? 'checked' : ''} />
-            <span>
-              <strong class="iq-ver-consent-title">Candidate Presence &amp; Voice Verification (Privacy-Safe)</strong>
-              <span class="iq-ver-consent-desc">Runs locally during your demo to check face presence and speech alignment. Zero raw video, audio, or face templates are saved.</span>
-            </span>
-          </label>
-        </div>
-
         <!-- Action Buttons -->
         <div style="display: flex; gap: 1.35rem; justify-content: center; align-items: center; flex-shrink: 0;">
           <button type="button" id="demo-start-btn" class="btn btn-primary" style="background: linear-gradient(135deg, #0284c7 0%, #0ea5e9 100%); border: none; padding: 1.05rem 4.2rem; border-radius: 9999px; font-weight: 800; font-size: 1.25rem; box-shadow: 0 8px 32px rgba(14,165,233,0.6); display: inline-flex; align-items: center; gap: 0.65rem; cursor: pointer; transition: transform 0.2s, box-shadow 0.2s;">
@@ -755,28 +680,13 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     // Initialize controller on preview avatar for natural blinking
     avatarController = new HumanAvatarController(container, speechEngine, sessionInterviewer.id);
 
-    const consentCheckbox = container.querySelector('#demo-verification-consent');
-    if (consentCheckbox) {
-      consentCheckbox.addEventListener('change', () => {
-        verificationConsent = Boolean(consentCheckbox.checked);
-        sessionState.verificationConsent = verificationConsent;
-        candidateVerification.setConsentGranted(verificationConsent);
-      });
-    }
-
     container.querySelector('#demo-start-btn').addEventListener('click', () => {
-      verificationConsent = consentCheckbox ? Boolean(consentCheckbox.checked) : verificationConsent;
-      sessionState.verificationConsent = verificationConsent;
-      candidateVerification.setConsentGranted(verificationConsent);
-
       void requestInterviewFullscreen(document.documentElement);
       phase = 'interview';
       sessionState.phase = 'interview';
       if (onPhaseChange) onPhaseChange('interview', sessionState);
 
       focusMonitor.start();
-      candidateVerification.setPhase('INTERVIEWER_SPEAKING');
-      candidateVerification.start();
       persistDemoRecoverySnapshot();
 
       void createDemoSessionBackend({
@@ -793,10 +703,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           sessionState.demoToken = demoToken;
         }
         focusMonitor.setSessionCredentials({
-          nextInterviewId: demoSessionId,
-          nextDemoToken: demoToken
-        });
-        candidateVerification.setSessionCredentials({
           nextInterviewId: demoSessionId,
           nextDemoToken: demoToken
         });
@@ -822,7 +728,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
     container.querySelector('#demo-back-btn').addEventListener('click', () => {
       focusMonitor.stop();
-      candidateVerification.stop();
       clearActiveDemoState();
       if (onPhaseChange) onPhaseChange('exited', sessionState);
       document.body.classList.remove('interview-no-scroll');
@@ -841,7 +746,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
   // Hand-off after interviewer finishes asking the question
   function onInterviewerFinishedSpeaking() {
-    candidateVerification.setPhase('CANDIDATE_ANSWER');
     if (answerMode === 'auto') {
       interviewState = 'RECORDING';
       updateUIState();
@@ -875,7 +779,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
   function speakCurrentQuestion() {
     interviewState = 'INTERVIEWER_SPEAKING';
-    candidateVerification.setPhase('INTERVIEWER_SPEAKING');
     speechEngine.setContext({
       questionText: getCurrentQuestionText(),
       role: 'Candidate Demo',
@@ -897,7 +800,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     speechPaused = false;
     speechWarning = '';
     interviewState = 'RECORDING';
-    candidateVerification.setPhase('CANDIDATE_ANSWER');
     updateUIState();
     if (!resumingPaused) {
       liveTranscript = '';
@@ -911,7 +813,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
       onTranscriptUpdate: ({ transcript, rawTranscript, fillers }) => {
-        candidateVerification.ingestAudioSample({ level: 40, hasTranscriptUpdate: true });
         liveTranscript = transcript;
         liveRawTranscript = rawTranscript || transcript;
         speechWarning = '';
@@ -922,7 +823,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         if (fillerBadge) fillerBadge.textContent = `${fillers.length} fillers`;
       },
       onVolumeUpdate: (level) => {
-        candidateVerification.ingestAudioSample({ level });
         const bars = container.querySelectorAll('.demo-candidate-bar');
         bars.forEach((bar, i) => {
           const h = Math.min(28, Math.max(4, Math.round((level / 100) * 28 * (i % 2 === 0 ? 1 : 0.75))));
@@ -931,9 +831,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       },
       onStateChange: () => {},
       onError: (message) => {
-        if (String(message || '').toLowerCase().includes('denied') || String(message || '').toLowerCase().includes('no microphone')) {
-          candidateVerification.markMicrophoneUnavailable(message);
-        }
         speechWarning = message;
         setSpeechWarningState(container.querySelector('#demo-speech-warning'), message);
         if (interviewState === 'RECORDING' && !speechEngine.isListening) {
@@ -947,8 +844,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   async function submitAnswer() {
     if (interviewState === 'EVALUATING') return;
     interviewState = 'EVALUATING';
-    candidateVerification.setPhase('EVALUATING');
-    candidateVerification.setManualTypingActive(false);
     speechPaused = false;
     speechWarning = '';
     updateUIState();
@@ -1016,13 +911,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     const focusSnap = focusMonitor.getState();
     demoFocusEventsSnapshot = [...focusSnap.focusEvents];
     focusMonitor.stop();
-    candidateVerification.stop();
-    demoVerificationEventsSnapshot = candidateVerification.getEvents();
-    fetchedDemoVerificationData = {
-      success: true,
-      events: demoVerificationEventsSnapshot,
-      summary: candidateVerification.getSummary()
-    };
     clearActiveDemoState();
     void exitInterviewFullscreen(document);
 
@@ -1053,21 +941,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
             { focusEvents: demoFocusEventsSnapshot, focusSummary: res.summary },
             fetchedDemoFocusData
           );
-        }
-        if (Array.isArray(res.verificationEvents) || res.verificationSummary) {
-          demoVerificationEventsSnapshot = Array.isArray(res.verificationEvents) ? res.verificationEvents : demoVerificationEventsSnapshot;
-          fetchedDemoVerificationData = {
-            success: true,
-            events: demoVerificationEventsSnapshot,
-            summary: res.verificationSummary || candidateVerification.getSummary()
-          };
-          const verMount = container.querySelector('#demo-verification-report-mount');
-          if (verMount) {
-            verMount.innerHTML = renderCandidateVerificationSectionHtml(
-              { verificationEvents: demoVerificationEventsSnapshot, verificationSummary: fetchedDemoVerificationData.summary },
-              fetchedDemoVerificationData
-            );
-          }
         }
       });
     }
@@ -1179,7 +1052,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
             }
             speechPaused = true;
             interviewState = 'WAITING_FOR_ANSWER';
-            candidateVerification.setPhase('CANDIDATE_ANSWER');
             updateUIState();
           });
         }
@@ -1224,9 +1096,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           <div style="display: flex; align-items: center; gap: 0.65rem;">
             <span id="demo-focus-status-pill" class="badge ${focusMonitor.getState().warningCount > 0 ? 'badge-amber' : 'badge-emerald'}" style="font-size: 0.62rem; padding: 0.16rem 0.5rem;">
               ${focusMonitor.getState().warningCount > 0 ? `⚠ Focus Events: ${focusMonitor.getState().warningCount}` : '🔒 Focus Mode Active'}
-            </span>
-            <span id="demo-verification-status-pill" class="badge ${verificationConsent ? 'badge-cyan' : 'badge-purple'}" style="font-size: 0.62rem; padding: 0.16rem 0.5rem;">
-              ${verificationConsent ? '🛡️ Presence Verified' : '🛡️ Verification Off'}
             </span>
             <div class="active-interview-timer-box">
               <span class="active-interview-timer-label">Time</span>
@@ -1454,7 +1323,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       }
       demoManualArea.addEventListener('input', () => {
         manualAnswerBuffer = demoManualArea.value;
-        candidateVerification.setManualTypingActive(Boolean(manualAnswerBuffer.trim()));
         persistDemoRecoverySnapshot();
       });
     }
@@ -1755,17 +1623,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           )}
         </div>
 
-        <!-- CANDIDATE PRESENCE & SPEAKER VERIFICATION SECTION (SEPARATE FROM DEMO SCORE) -->
-        <div id="demo-verification-report-mount">
-          ${renderCandidateVerificationSectionHtml(
-            {
-              verificationEvents: demoVerificationEventsSnapshot,
-              verificationSummary: fetchedDemoVerificationData?.summary || summarizeVerificationEventsLocal(demoVerificationEventsSnapshot, { consentGranted: verificationConsent })
-            },
-            fetchedDemoVerificationData
-          )}
-        </div>
-
         <!-- 4. HORIZONTAL FULL-SCALE INTERVIEW MASTERY BANNER -->
         <div class="glass-card" style="padding: 0.85rem 1.4rem; border: 1.5px solid rgba(99,102,241,0.45); background: linear-gradient(135deg, rgba(99,102,241,0.15) 0%, rgba(14,165,233,0.1) 100%); flex-shrink: 0; display: flex; flex-direction: column; gap: 0.55rem; border-radius: var(--radius-md); box-shadow: 0 8px 30px -8px rgba(99,102,241,0.25);">
           
@@ -1836,14 +1693,12 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   // ──── BOOT ────
   sessionState.cleanup = () => {
     focusMonitor.stop();
-    candidateVerification.stop();
     if (introSpeechTimer) clearTimeout(introSpeechTimer);
     if (timerInterval) clearInterval(timerInterval);
     if (avatarController) avatarController.destroy();
     stopWebcam();
   };
   sessionState.focusMonitor = focusMonitor;
-  sessionState.candidateVerification = candidateVerification;
 
   if (phase === 'report') {
     if (onPhaseChange) onPhaseChange('report', sessionState);
@@ -1863,20 +1718,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           );
         }
       });
-      void fetchDemoVerificationEvents(demoSessionId, demoToken, {
-        fetchFn: options?.fetchFn || globalThis?.fetch
-      }).then((res) => {
-        if (!res?.success) return;
-        fetchedDemoVerificationData = res;
-        demoVerificationEventsSnapshot = Array.isArray(res.events) ? res.events : demoVerificationEventsSnapshot;
-        const verMount = container.querySelector('#demo-verification-report-mount');
-        if (verMount) {
-          verMount.innerHTML = renderCandidateVerificationSectionHtml(
-            { verificationEvents: demoVerificationEventsSnapshot, verificationSummary: res.summary },
-            fetchedDemoVerificationData
-          );
-        }
-      });
     }
   } else if (phase === 'interview') {
     if (liveTranscript) {
@@ -1884,7 +1725,6 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       speechEngine.rawTranscript = liveRawTranscript || liveTranscript;
     }
     focusMonitor.start();
-    candidateVerification.start();
     if (onPhaseChange) onPhaseChange('interview', sessionState);
     renderInterviewUI();
     updateUIState();

@@ -46,7 +46,6 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
   let questionSource = 'builtin'; // 'builtin' | 'resume' | 'custom'
   let timerMinutes = 15;
   let saveRecording = true;
-  let verificationConsent = initialConfig?.verificationConsent !== false;
   let assignedProject = 'Core Application Platform';
   let searchQuery = '';
   let activeRoleFilter = 'engineering'; // 'engineering' | 'data' | 'design_business' | 'campus_hr'
@@ -864,21 +863,6 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             </div>
           </div>
 
-          <!-- Candidate Verification Consent & Privacy Notice -->
-          <div class="iq-ver-consent-card" id="setup-verification-consent-card">
-            <label for="setup-verification-consent" class="iq-ver-consent-label">
-              <input type="checkbox" id="setup-verification-consent" class="iq-ver-consent-checkbox" ${verificationConsent ? 'checked' : ''} />
-              <div>
-                <div class="iq-ver-consent-title">Enable Candidate Presence &amp; Voice Alignment Verification</div>
-                <p class="iq-ver-consent-desc">
-                  Observes camera face presence, multiple-face count, speech activity, and lip-movement alignment during active answers.
-                  Only structured observation events and timestamps are stored—never raw video, raw audio, or biometric templates.
-                  Unchecking or declining device permissions will never block your interview.
-                </p>
-              </div>
-            </label>
-          </div>
-
           <!-- The Start Interview Prompt & Main Launch Button -->
           <div style="display: flex; flex-direction: column; align-items: center; gap: 1rem;">
             <button 
@@ -1099,13 +1083,6 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
       });
     }
 
-    const verConsentCb = container.querySelector('#setup-verification-consent');
-    if (verConsentCb) {
-      verConsentCb.addEventListener('change', (e) => {
-        verificationConsent = Boolean(e.target.checked);
-      });
-    }
-
     const launchBtn = container.querySelector('#launch-interview-btn');
     if (launchBtn) {
       launchBtn.addEventListener('click', async () => {
@@ -1174,7 +1151,6 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
           answerMode,
           timerMinutes,
           saveRecording,
-          verificationConsent,
           projectName: assignedProject,
           questions,
           parentAttemptId: parentAttemptId || null,
