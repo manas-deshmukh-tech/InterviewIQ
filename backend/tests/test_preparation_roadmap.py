@@ -310,3 +310,34 @@ def test_switching_between_two_custom_tracks_isolates_progress(isolated_sqlite_c
     preserved_ids = {p["topicId"]: p for p in k8s_prep["preservedOtherProgress"]}
     assert rust_custom_topic["id"] in preserved_ids
     assert preserved_ids[rust_custom_topic["id"]]["title"] == rust_custom_topic["title"]
+
+
+def test_preparation_roadmap_interview_history_personalization_and_stage():
+    import preparation_roadmap as prep_roadmap
+    user = {"id": "u-hist", "target_role": "Software Developer", "level": "Fresher"}
+
+    # No-history starter roadmap
+    starter = prep_roadmap.build_preparation_roadmap(user, [], interviews=[])
+    assert starter["summary"]["preparationStage"] == "Not Started"
+    assert starter["summary"]["highPriorityPendingCount"] > 0
+    assert starter["interviewHistory"]["personalized"] is False
+    assert all(t["performanceSignal"] == "neutral" for t in starter["topics"])
+
+    # Weak completed non-demo interviews elevate topics to High priority + weakness signal
+    weak_interviews = [
+        {"id": "iv-1", "overall_score": 55, "role": "Software Developer", "is_demo": False},
+        {"id": "iv-2", "overall_score": 62, "role": "Software Developer", "is_demo": False},
+    ]
+    weak_roadmap = prep_roadmap.build_preparation_roadmap(user, [], interviews=weak_interviews)
+    assert weak_roadmap["interviewHistory"]["personalized"] is True
+    assert weak_roadmap["interviewHistory"]["completedCount"] == 2
+    assert any(t["performanceSignal"] == "weakness" and t["priority"] == "High" for t in weak_roadmap["topics"])
+
+    # Strong completed non-demo interviews mark Core Technical / Behavioral as relative strength without auto-completing
+    strong_interviews = [
+        {"id": "iv-3", "overall_score": 85, "role": "Software Developer", "is_demo": False},
+        {"id": "iv-4", "overall_score": 90, "role": "Software Developer", "is_demo": False},
+    ]
+    strong_roadmap = prep_roadmap.build_preparation_roadmap(user, [], interviews=strong_interviews)
+    assert any(t["performanceSignal"] == "strength" for t in strong_roadmap["topics"])
+    assert all(t["status"] == "not_started" for t in strong_roadmap["topics"])

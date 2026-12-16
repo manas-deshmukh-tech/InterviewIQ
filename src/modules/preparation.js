@@ -196,6 +196,8 @@ export function renderMyPreparation(
                           <div class="prep-topic-badges">
                             <span class="badge ${getPriorityBadgeClass(topic.priority)}">${escapeHtml(topic.priority)} Priority</span>
                             <span class="badge ${getStatusBadgeClass(topic.status)}">${escapeHtml(STATUS_LABELS[topic.status] || 'Not Started')}</span>
+                            ${topic.performanceSignal === 'weakness' ? `<span class="badge badge-rose">Focus Area</span>` : ''}
+                            ${topic.performanceSignal === 'strength' ? `<span class="badge badge-emerald">Relative Strength</span>` : ''}
                           </div>
                           <div class="prep-topic-status-control">
                             <label class="prep-sr-only" for="prep-status-${escapeHtml(topic.id)}">Status for ${escapeHtml(topic.title)}</label>
@@ -216,6 +218,11 @@ export function renderMyPreparation(
                         <h4 class="prep-topic-title">${escapeHtml(topic.title)}</h4>
                         <p class="prep-topic-desc">${escapeHtml(topic.description)}</p>
 
+                        ${topic.improvementReason ? `
+                          <div class="prep-topic-guidance">
+                            <strong>Interview Insight:</strong> ${escapeHtml(topic.improvementReason)}
+                          </div>
+                        ` : ''}
                         ${topic.actionGuidance ? `
                           <div class="prep-topic-guidance">
                             <strong>Next Action:</strong> ${escapeHtml(topic.actionGuidance)}
@@ -303,6 +310,7 @@ export function renderMyPreparation(
                 <span class="badge prep-level-badge" id="prep-level-badge">
                   Experience Level: ${prep.isLevelSet ? escapeHtml(prep.experienceLevel) : 'Not set'}
                 </span>
+                ${summary.preparationStage ? `<span class="badge badge-emerald" id="prep-stage-badge">Stage: ${escapeHtml(summary.preparationStage)}</span>` : ''}
               </div>
               <h2 class="prep-page-heading">Personalized Interview Preparation Roadmap</h2>
               <p class="prep-page-sub">
@@ -342,6 +350,10 @@ export function renderMyPreparation(
                 <div class="prep-count-pill">
                   <strong>${summary.totalTopics ?? 0}</strong>
                   <span>Total Topics</span>
+                </div>
+                <div class="prep-count-pill">
+                  <strong id="prep-high-priority-pending-count">${summary.highPriorityPendingCount ?? 0}</strong>
+                  <span>High Priority Pending</span>
                 </div>
               </div>
             </div>
