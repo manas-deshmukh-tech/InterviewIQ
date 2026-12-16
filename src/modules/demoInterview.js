@@ -313,6 +313,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   let needsGestureResume = Boolean(options?._recoveryState && phase === 'interview');
   let isFinishing = false;
   let cleanedUp = false;
+  let isFocusBlocked = false;
   let roundAnswers = sessionState.roundAnswers;
   let answerMode = sessionState.answerMode; // 'auto' (direct auto-listen) | 'manual' (click to speak)
   let demoFocusEventsSnapshot = Array.isArray(sessionState.focusEvents) ? [...sessionState.focusEvents] : [];
@@ -389,6 +390,11 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     fetchFn: options?.fetchFn || globalThis?.fetch,
     hostContainer: document.body,
     onFocusLost: () => {
+      isFocusBlocked = true;
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
       if (interviewState === 'RECORDING' && speechEngine.isListening) {
         speechWasInterruptedByFocus = true;
         speechPaused = true;
@@ -399,6 +405,10 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       persistDemoRecoverySnapshot();
     },
     onFocusRestored: async () => {
+      isFocusBlocked = false;
+      if (!isFinishing && !cleanedUp && phase === 'interview' && !timerInterval && remainingSeconds > 0) {
+        startTimer();
+      }
       const snap = focusMonitor.getState();
       demoFocusEventsSnapshot = snap.focusEvents;
       refreshDemoFocusStatusPill(snap.warningCount);

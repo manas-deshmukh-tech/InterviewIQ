@@ -477,16 +477,27 @@ export function summarizeFocusEventsLocal(events = []) {
   const pageHiddenCount = list.filter((e) => e?.event_type === 'PAGE_HIDDEN').length;
   const fullscreenExitCount = list.filter((e) => e?.event_type === 'FULLSCREEN_EXIT').length;
   const acknowledgedCount = focusLossEvents.filter((e) => Boolean(e?.acknowledged)).length;
-  const totalDurationAwaySec = focusLossEvents.reduce((sum, e) => {
-    const dur = e?.duration_away_sec;
-    return sum + (typeof dur === 'number' && dur >= 0 ? dur : 0);
-  }, 0);
+
+  // Exclude incomplete events (missing return_timestamp) from duration calculations.
+  const completedDurations = focusLossEvents
+    .filter((e) => Boolean(e?.return_timestamp) && typeof e?.duration_away_sec === 'number' && Number.isFinite(e.duration_away_sec) && e.duration_away_sec >= 0)
+    .map((e) => e.duration_away_sec);
+
+  const totalDurationAwaySec = completedDurations.reduce((sum, dur) => sum + dur, 0);
+  const completedCount = completedDurations.length;
+  const incompleteCount = focusLossEvents.length - completedCount;
+
   return {
     totalFocusEvents: focusLossEvents.length,
     pageHiddenCount,
     fullscreenExitCount,
     acknowledgedCount,
-    totalDurationAwaySec
+    completedCount,
+    incompleteCount,
+    totalDurationAwaySec,
+    averageDurationAwaySec: completedCount > 0 ? Math.round(totalDurationAwaySec / completedCount) : null,
+    longestDurationAwaySec: completedCount > 0 ? Math.max(...completedDurations) : null,
+    shortestDurationAwaySec: completedCount > 0 ? Math.min(...completedDurations) : null
   };
 }
 
@@ -494,83 +505,104 @@ export function renderFocusMonitoringSectionHtml(report, fetchedFocus = null) {
   const events = Array.isArray(fetchedFocus?.events) && fetchedFocus.events.length > 0
     ? fetchedFocus.events
     : (Array.isArray(report?.focusEvents) ? report.focusEvents : []);
+  const localSummary = summarizeFocusEventsLocal(events);
   const summary = fetchedFocus?.summary
-    || report?.focusSummary
-    || summarizeFocusEventsLocal(events);
+    ? { ...localSummary, ...fetchedFocus.summary }
+    : (report?.focusSummary ? { ...localSummary, ...report.focusSummary } : localSummary);
   const lossEvents = events.filter(
     (e) => e?.event_type === 'PAGE_HIDDEN' || e?.event_type === 'FULLSCREEN_EXIT'
   );
   const totalCount = summary?.totalFocusEvents ?? lossEvents.length;
-  const fullscreenExits = summary?.fullscreenExitCount ?? lossEvents.filter((e) => e.event_type === 'FULLSCREEN_EXIT').length;
+  const completedCount = summary?.completedCount ?? localSummary.completedCount;
+  const incompleteCount = summary?.incompleteCount ?? localSummary.incompleteCount;
   const totalAwaySec = summary?.totalDurationAwaySec ?? 0;
+  const avgAwaySec = summary?.averageDurationAwaySec ?? localSummary.averageDurationAwaySec;
+  const longestAwaySec = summary?.longestDurationAwaySec ?? localSummary.longestDurationAwaySec;
+  const shortestAwaySec = summary?.shortestDurationAwaySec ?? localSummary.shortestDurationAwaySec;
   const isClean = totalCount === 0;
+
+  const interpretationParts = [];
+  if (isClean) {
+    interpretationParts.push('No tab switches recorded.');
+  } else {
+    interpretationParts.push(`The candidate switched away from the interview page ${totalCount} time${totalCount === 1 ? '' : 's'}.`);
+    if (completedCount > 0) {
+      interpretationParts.push(`The total recorded time away from the interview page was ${formatFocusDuration(totalAwaySec)}, with the longest recorded absence of ${formatFocusDuration(longestAwaySec)}.`);
+    }
+    if (incompleteCount > 0) {
+      interpretationParts.push(`${incompleteCount} incomplete event${incompleteCount === 1 ? ' has' : 's have'} no recorded return timestamp and ${incompleteCount === 1 ? 'is' : 'are'} excluded from duration calculations.`);
+    }
+  }
 
   return `
     <section class="glass-card iq-focus-report-card" id="focus-monitoring-report-section" aria-labelledby="focus-monitoring-heading">
       <div class="iq-focus-report-header">
         <div>
           <span class="badge ${isClean ? 'badge-emerald' : 'badge-amber'} iq-focus-report-badge">
-            Interview Focus Monitoring
+            Tab-Switch Analysis
           </span>
           <h3 id="focus-monitoring-heading" class="iq-focus-report-title">
-            Browser Visibility &amp; Fullscreen Continuity Log
+            Tab-Switch Analysis &amp; Absence Timeline
           </h3>
         </div>
         <div class="iq-focus-report-pill-row">
           <span class="badge iq-focus-stat-pill ${isClean ? 'is-clean' : 'is-warn'}" id="focus-total-events-badge">
-            ${isClean ? '✓ 0 Focus Interruptions' : `⚠️ ${totalCount} Focus Event${totalCount === 1 ? '' : 's'}`}
+            ${isClean ? '✓ 0 Tab Switches' : `⚠️ ${totalCount} Tab Switch${totalCount === 1 ? '' : 'es'}`}
           </span>
-          ${fullscreenExits > 0 ? `
-            <span class="badge iq-focus-stat-pill is-info">
-              Fullscreen Exits: ${fullscreenExits}
-            </span>
-          ` : ''}
         </div>
       </div>
 
       <div class="iq-focus-metrics-grid">
         <div class="iq-focus-metric-box">
           <div class="iq-focus-metric-value" id="focus-summary-total">${totalCount}</div>
-          <div class="iq-focus-metric-label">Total Focus-Loss Events</div>
+          <div class="iq-focus-metric-label">Total Tab Switches</div>
         </div>
         <div class="iq-focus-metric-box">
-          <div class="iq-focus-metric-value">${summary?.pageHiddenCount ?? 0}</div>
-          <div class="iq-focus-metric-label">Tab / Window Hidden</div>
+          <div class="iq-focus-metric-value">${completedCount > 0 ? formatFocusDuration(totalAwaySec) : 'Insufficient data'}</div>
+          <div class="iq-focus-metric-label">Total Time Away</div>
         </div>
         <div class="iq-focus-metric-box">
-          <div class="iq-focus-metric-value">${fullscreenExits}</div>
-          <div class="iq-focus-metric-label">Fullscreen Exits</div>
+          <div class="iq-focus-metric-value">${avgAwaySec !== null ? formatFocusDuration(avgAwaySec) : 'Insufficient data'}</div>
+          <div class="iq-focus-metric-label">Average Time Away</div>
         </div>
         <div class="iq-focus-metric-box">
-          <div class="iq-focus-metric-value">${formatFocusDuration(totalAwaySec)}</div>
-          <div class="iq-focus-metric-label">Recorded Time Away</div>
+          <div class="iq-focus-metric-value">${longestAwaySec !== null ? formatFocusDuration(longestAwaySec) : 'Insufficient data'}</div>
+          <div class="iq-focus-metric-label">Longest Time Away</div>
         </div>
+        <div class="iq-focus-metric-box">
+          <div class="iq-focus-metric-value">${shortestAwaySec !== null ? formatFocusDuration(shortestAwaySec) : 'Insufficient data'}</div>
+          <div class="iq-focus-metric-label">Shortest Time Away</div>
+        </div>
+      </div>
+
+      <div class="iq-focus-interpretation" style="margin: 0.65rem 0; font-size: 0.85rem; color: var(--text-secondary);">
+        ${escapeFocusHtml(interpretationParts.join(' '))}
       </div>
 
       ${lossEvents.length === 0 ? `
         <div class="iq-focus-empty-note" id="focus-empty-note">
-          <span>✓ Continuous InterviewIQ focus maintained throughout this round. No tab switches or fullscreen exits were recorded.</span>
+          <span>✓ No tab switches recorded. Continuous InterviewIQ focus was maintained throughout this round.</span>
         </div>
       ` : `
         <div class="iq-focus-table-wrap">
-          <table class="iq-focus-events-table" aria-label="Recorded focus monitoring events">
+          <table class="iq-focus-events-table" aria-label="Recorded tab-switch events">
             <thead>
               <tr>
                 <th>#</th>
                 <th>Event Type</th>
-                <th>Detected At</th>
-                <th>Returned At</th>
-                <th>Duration Away</th>
+                <th>Page Hidden At</th>
+                <th>Candidate Returned At</th>
+                <th>Time Away</th>
                 <th>Acknowledgement</th>
               </tr>
             </thead>
             <tbody>
               ${lossEvents.map((ev, idx) => {
                 const ts = ev.event_timestamp ? new Date(ev.event_timestamp).toLocaleString() : 'Recorded';
-                const retTs = ev.return_timestamp ? new Date(ev.return_timestamp).toLocaleString() : '—';
+                const retTs = ev.return_timestamp ? new Date(ev.return_timestamp).toLocaleString() : 'Return not recorded.';
                 const durText = ev.return_timestamp
                   ? formatFocusDuration(ev.duration_away_sec)
-                  : 'Incomplete / No Return';
+                  : 'Incomplete';
                 const ackText = ev.acknowledged ? 'Acknowledged' : 'Pending';
                 const ackTime = ev.acknowledged && ev.acknowledged_at
                   ? new Date(ev.acknowledged_at).toLocaleTimeString()
@@ -596,7 +628,7 @@ export function renderFocusMonitoringSectionHtml(report, fetchedFocus = null) {
       `}
 
       <div class="iq-focus-report-footnote">
-        <span>ℹ️ Focus monitoring records browser visibility and InterviewIQ fullscreen transitions only. Events appear here for transparency and are not factored into your technical answer score.</span>
+        <span>ℹ️ Tab-switch analysis records page-hidden and return timestamps only. Events appear here for transparency and are not factored into your technical answer score.</span>
       </div>
     </section>
   `;
@@ -1083,7 +1115,13 @@ export function createFocusMonitor({
   }
 
   function handleVisibilityChange() {
-    // Tab-switch detection removed: switching browser tabs no longer triggers focus warnings or events.
+    if (!active || destroyed || !documentRef) return;
+    const isHidden = Boolean(documentRef.hidden || documentRef.visibilityState === 'hidden');
+    if (isHidden) {
+      triggerFocusIncident('PAGE_HIDDEN');
+    } else {
+      handleReturnFromAway();
+    }
   }
 
   function handleWindowBlur() {
@@ -1110,6 +1148,9 @@ export function createFocusMonitor({
     active = true;
     wasFullscreen = Boolean(getFullscreenElement(documentRef));
 
+    if (documentRef?.addEventListener) {
+      documentRef.addEventListener('visibilitychange', handleVisibilityChange);
+    }
     if (windowRef?.addEventListener) {
       windowRef.addEventListener('beforeunload', handleBeforeUnload);
       windowRef.addEventListener('online', flushPendingOperations);
@@ -1127,6 +1168,9 @@ export function createFocusMonitor({
     if (pendingBlurTimer && clearTimeoutFn) {
       clearTimeoutFn(pendingBlurTimer);
       pendingBlurTimer = null;
+    }
+    if (documentRef?.removeEventListener) {
+      documentRef.removeEventListener('visibilitychange', handleVisibilityChange);
     }
     if (windowRef?.removeEventListener) {
       windowRef.removeEventListener('beforeunload', handleBeforeUnload);

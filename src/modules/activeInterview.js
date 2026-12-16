@@ -235,6 +235,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   let needsGestureResume = Boolean(recovery);
   let isFinishing = false;
   let cleanedUp = false;
+  let isFocusBlocked = false;
 
   const interviewer = getInterviewer(setupConfig.persona || setupConfig.category || setupConfig.role?.id);
   const interviewerName = interviewer.name;
@@ -306,6 +307,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     initialEvents: recovery?.focusEvents || [],
     hostContainer: document.body,
     onFocusLost: () => {
+      isFocusBlocked = true;
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
       if (interviewState === 'RECORDING' && speechEngine.isListening) {
         speechWasInterruptedByFocus = true;
         speechPaused = true;
@@ -316,6 +322,10 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       persistRecoverySnapshot();
     },
     onFocusRestored: async () => {
+      isFocusBlocked = false;
+      if (!isFinishing && !cleanedUp && !timerInterval && remainingSeconds > 0) {
+        startTimer();
+      }
       refreshFocusStatusPill(focusMonitor.getState().warningCount);
       persistRecoverySnapshot();
       if (speechWasInterruptedByFocus && answerMode === 'auto' && !speechEngine.isListening) {
