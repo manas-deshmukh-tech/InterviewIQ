@@ -313,7 +313,10 @@ export async function completeDemoSessionBackend(demoSessionId, demoToken, {
       },
       body: JSON.stringify({ status })
     });
-    if (!res.ok) return { success: false, events: [], summary: null };
+    if (!res.ok) {
+      const terminal = res.status === 403 || res.status === 404 || res.status === 410;
+      return { success: false, terminal, status: res.status, events: [], summary: null };
+    }
     const data = await res.json();
     return {
       success: Boolean(data?.success),
@@ -340,7 +343,10 @@ export async function fetchDemoFocusEvents(demoSessionId, demoToken, {
         'X-Demo-Session-Token': demoToken
       }
     });
-    if (!res.ok) return { success: false, events: [], summary: null };
+    if (!res.ok) {
+      const terminal = res.status === 403 || res.status === 404 || res.status === 410;
+      return { success: false, terminal, status: res.status, events: [], summary: null };
+    }
     const data = await res.json();
     return {
       success: Boolean(data?.success),
@@ -359,7 +365,7 @@ function getQueueKey(userId) {
   return `${STORAGE_FOCUS_QUEUE_PREFIX}${safeId}`;
 }
 
-function readPendingQueue(userId, storage) {
+export function readPendingQueue(userId, storage = defaultGetStorage('localStorage')) {
   try {
     if (!storage || typeof storage.getItem !== 'function') return [];
     const raw = storage.getItem(getQueueKey(userId));
@@ -371,17 +377,33 @@ function readPendingQueue(userId, storage) {
   }
 }
 
-function writePendingQueue(userId, items, storage) {
+export function loadPendingFocusQueue({ userId = 'anonymous', sessionMode = 'interview', interviewId = 'guest' } = {}, storage = defaultGetStorage('localStorage')) {
+  const ownerKey = sessionMode === 'demo' ? `demo_${String(interviewId || 'guest')}` : userId;
+  return readPendingQueue(ownerKey, storage);
+}
+
+function writePendingQueue(userId, queue, storage = defaultGetStorage('localStorage')) {
   try {
     if (!storage || typeof storage.setItem !== 'function') return;
-    if (!items || items.length === 0) {
-      storage.removeItem?.(getQueueKey(userId));
-      return;
+    if (!Array.isArray(queue) || queue.length === 0) {
+      if (typeof storage.removeItem === 'function') {
+        storage.removeItem(getQueueKey(userId));
+        return;
+      }
     }
-    storage.setItem(getQueueKey(userId), JSON.stringify(items.slice(-50)));
+    storage.setItem(getQueueKey(userId), JSON.stringify(Array.isArray(queue) ? queue : []));
   } catch {
-    // ignore storage quota errors
+    // ignore storage write failures
   }
+}
+
+function isTerminalHttpStatus(status) {
+  return status === 403 || status === 404 || status === 410;
+}
+
+export function clearPendingFocusQueue({ userId = 'anonymous', sessionMode = 'interview', interviewId = 'guest' } = {}, storage = defaultGetStorage('localStorage')) {
+  const ownerKey = sessionMode === 'demo' ? `demo_${String(interviewId || 'guest')}` : userId;
+  writePendingQueue(ownerKey, [], storage);
 }
 
 function resolveHeaders(headersProvider) {
@@ -407,7 +429,10 @@ export async function fetchInterviewFocusEvents(interviewId, {
       method: 'GET',
       headers: resolveHeaders(getHeaders)
     });
-    if (!res.ok) return { success: false, events: [], summary: null };
+    if (!res.ok) {
+      const terminal = res.status === 403 || res.status === 404 || res.status === 410;
+      return { success: false, terminal, status: res.status, events: [], summary: null };
+    }
     const data = await res.json();
     return {
       success: Boolean(data?.success),
@@ -598,6 +623,7 @@ export function createFocusMonitor({
   onFocusLost = null,
   onFocusRestored = null,
   onWarningCountChange = null,
+  onSessionInvalid = null,
   setTimeoutFn = globalThis?.setTimeout?.bind(globalThis),
   clearTimeoutFn = globalThis?.clearTimeout?.bind(globalThis),
   nowFn = () => Date.now()
@@ -684,7 +710,13 @@ export function createFocusMonitor({
         headers: getScopedHeaders(),
         body: JSON.stringify({ ...payload, interviewId: String(interviewId) })
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        if (isTerminalHttpStatus(res.status)) {
+          if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: 'create' });
+          return null;
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       return data?.event || null;
     } catch {
@@ -714,7 +746,13 @@ export function createFocusMonitor({
           clientEventKey: eventRecord.client_event_key
         })
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        if (isTerminalHttpStatus(res.status)) {
+          if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: 'return' });
+          return null;
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       return data?.event || null;
     } catch {
@@ -753,7 +791,13 @@ export function createFocusMonitor({
         headers: getScopedHeaders(),
         body: JSON.stringify({ interviewId: String(interviewId) })
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        if (isTerminalHttpStatus(res.status)) {
+          if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: 'acknowledge' });
+          return null;
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       return data?.event || null;
     } catch {
@@ -780,6 +824,10 @@ export function createFocusMonitor({
             body: JSON.stringify(payloadToSend)
           });
           if (!res.ok) {
+            if (isTerminalHttpStatus(res.status)) {
+              if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: item.kind });
+              continue;
+            }
             remaining.push(item);
             continue;
           }
@@ -797,7 +845,13 @@ export function createFocusMonitor({
               clientEventKey: item.clientEventKey
             })
           });
-          if (!res.ok) remaining.push(item);
+          if (!res.ok) {
+            if (isTerminalHttpStatus(res.status)) {
+              if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: item.kind });
+              continue;
+            }
+            remaining.push(item);
+          }
         } else if (item.kind === 'acknowledge' || item.kind === 'acknowledge_by_key') {
           const id = item.eventId || resolvedIdsByKey.get(item.clientEventKey);
           if (!id) {
@@ -809,7 +863,13 @@ export function createFocusMonitor({
             headers: getScopedHeaders(),
             body: JSON.stringify({ interviewId: String(interviewId) })
           });
-          if (!res.ok) remaining.push(item);
+          if (!res.ok) {
+            if (isTerminalHttpStatus(res.status)) {
+              if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: item.kind });
+              continue;
+            }
+            remaining.push(item);
+          }
         }
       } catch {
         remaining.push(item);
@@ -1023,61 +1083,19 @@ export function createFocusMonitor({
   }
 
   function handleVisibilityChange() {
-    if (!active || destroyed || !documentRef) return;
-    const isHidden = Boolean(documentRef.hidden || documentRef.visibilityState === 'hidden');
-    if (isHidden) {
-      if (pendingBlurTimer && clearTimeoutFn) {
-        clearTimeoutFn(pendingBlurTimer);
-        pendingBlurTimer = null;
-      }
-      triggerFocusIncident('PAGE_HIDDEN');
-    } else {
-      handleReturnFromAway();
-    }
+    // Tab-switch detection removed: switching browser tabs no longer triggers focus warnings or events.
   }
 
   function handleWindowBlur() {
-    if (!active || destroyed || isSuppressed()) return;
-    if (awayIncident) return;
-    if (pendingBlurTimer && clearTimeoutFn) {
-      clearTimeoutFn(pendingBlurTimer);
-    }
-    if (typeof setTimeoutFn === 'function') {
-      pendingBlurTimer = setTimeoutFn(() => {
-        pendingBlurTimer = null;
-        if (!active || destroyed || isSuppressed() || awayIncident) return;
-        const stillHidden = Boolean(documentRef?.hidden || documentRef?.visibilityState === 'hidden');
-        const hasFocusFn = typeof documentRef?.hasFocus === 'function';
-        const lostWindowFocus = stillHidden || (hasFocusFn ? !documentRef.hasFocus() : true);
-        if (lostWindowFocus) {
-          triggerFocusIncident('PAGE_HIDDEN');
-        }
-      }, BLUR_GRACE_MS);
-    }
+    // Window blur tab-switch detection removed.
   }
 
   function handleWindowFocus() {
-    if (!active || destroyed) return;
-    if (pendingBlurTimer && clearTimeoutFn) {
-      clearTimeoutFn(pendingBlurTimer);
-      pendingBlurTimer = null;
-    }
-    if (!documentRef?.hidden) {
-      handleReturnFromAway();
-    }
+    // Window focus return handler removed.
   }
 
   function handleFullscreenChange() {
-    if (!active || destroyed || !documentRef) return;
-    const currentFs = getFullscreenElement(documentRef);
-    if (currentFs) {
-      wasFullscreen = true;
-      return;
-    }
-    if (wasFullscreen) {
-      wasFullscreen = false;
-      triggerFocusIncident('FULLSCREEN_EXIT');
-    }
+    // Fullscreen-exit monitoring removed.
   }
 
   function handleBeforeUnload(event) {
@@ -1092,14 +1110,7 @@ export function createFocusMonitor({
     active = true;
     wasFullscreen = Boolean(getFullscreenElement(documentRef));
 
-    if (documentRef?.addEventListener) {
-      documentRef.addEventListener('visibilitychange', handleVisibilityChange);
-      documentRef.addEventListener('fullscreenchange', handleFullscreenChange);
-      documentRef.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-    }
     if (windowRef?.addEventListener) {
-      windowRef.addEventListener('blur', handleWindowBlur);
-      windowRef.addEventListener('focus', handleWindowFocus);
       windowRef.addEventListener('beforeunload', handleBeforeUnload);
       windowRef.addEventListener('online', flushPendingOperations);
     }
@@ -1117,14 +1128,7 @@ export function createFocusMonitor({
       clearTimeoutFn(pendingBlurTimer);
       pendingBlurTimer = null;
     }
-    if (documentRef?.removeEventListener) {
-      documentRef.removeEventListener('visibilitychange', handleVisibilityChange);
-      documentRef.removeEventListener('fullscreenchange', handleFullscreenChange);
-      documentRef.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
-    }
     if (windowRef?.removeEventListener) {
-      windowRef.removeEventListener('blur', handleWindowBlur);
-      windowRef.removeEventListener('focus', handleWindowFocus);
       windowRef.removeEventListener('beforeunload', handleBeforeUnload);
       windowRef.removeEventListener('online', flushPendingOperations);
     }
