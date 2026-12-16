@@ -73,13 +73,6 @@ def run_migration():
         [dict(r) for r in sqlite_cursor.execute("SELECT * FROM demo_sessions").fetchall()]
         if has_demo_table else []
     )
-    has_ver_table = sqlite_cursor.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='candidate_verification_events'"
-    ).fetchone()
-    ver_source = (
-        [dict(r) for r in sqlite_cursor.execute("SELECT * FROM candidate_verification_events").fetchall()]
-        if has_ver_table else []
-    )
 
     print(f"[SOURCE CHECK] SQLite database loaded from {SQLITE_PATH}")
     print(f"  - Users to migrate:              {len(users_source)}")
@@ -259,34 +252,6 @@ def run_migration():
                     ON UPDATE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
-
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS candidate_verification_events (
-                id VARCHAR(128) NOT NULL,
-                user_id VARCHAR(64) NULL,
-                owner_scope_key VARCHAR(128) NOT NULL,
-                session_type VARCHAR(16) NOT NULL DEFAULT 'interview',
-                interview_id VARCHAR(64) NOT NULL,
-                attempt_number INT NOT NULL DEFAULT 1,
-                event_type VARCHAR(48) NOT NULL,
-                client_event_key VARCHAR(128) NOT NULL,
-                event_timestamp VARCHAR(35) NOT NULL,
-                end_timestamp VARCHAR(35) NULL,
-                duration_sec INT NULL,
-                confidence DECIMAL(5,4) NULL,
-                review_status VARCHAR(32) NOT NULL DEFAULT 'observed',
-                signal_summary VARCHAR(255) NULL,
-                event_sequence INT NOT NULL DEFAULT 1,
-                PRIMARY KEY (id),
-                UNIQUE KEY uq_ver_scope_inv_key (owner_scope_key, interview_id, session_type, client_event_key),
-                INDEX idx_ver_user_interview (user_id, interview_id, event_sequence),
-                INDEX idx_ver_interview (interview_id, session_type),
-                CONSTRAINT fk_ver_user FOREIGN KEY (user_id)
-                    REFERENCES users (id)
-                    ON DELETE CASCADE
-                    ON UPDATE CASCADE
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-        """)
         mysql_conn.commit()
         print("[SCHEMA] MySQL tables verified.")
 
@@ -445,33 +410,6 @@ def run_migration():
                 ))
             mysql_conn.commit()
             print(f"[MIGRATION] Successfully transferred {len(focus_source)} focus monitoring events.")
-
-    # 6e. Migrate Candidate Verification Events (if present in SQLite)
-    if ver_source:
-        with mysql_conn.cursor() as cur:
-            print("\n[MIGRATION] Migrating Candidate Verification Events...")
-            for ve in ver_source:
-                cur.execute("""
-                    INSERT INTO candidate_verification_events (
-                        id, user_id, owner_scope_key, session_type, interview_id, attempt_number,
-                        event_type, client_event_key, event_timestamp, end_timestamp, duration_sec,
-                        confidence, review_status, signal_summary, event_sequence
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON DUPLICATE KEY UPDATE
-                        end_timestamp = VALUES(end_timestamp),
-                        duration_sec = VALUES(duration_sec),
-                        confidence = VALUES(confidence),
-                        review_status = VALUES(review_status)
-                """, (
-                    ve["id"], ve.get("user_id"), ve["owner_scope_key"], ve.get("session_type") or "interview",
-                    ve["interview_id"], int(ve.get("attempt_number") or 1), ve["event_type"],
-                    ve["client_event_key"], ve["event_timestamp"], ve.get("end_timestamp"),
-                    ve.get("duration_sec"), ve.get("confidence"), ve.get("review_status") or "observed",
-                    ve.get("signal_summary"), int(ve.get("event_sequence") or 1),
-                ))
-            mysql_conn.commit()
-            print(f"[MIGRATION] Successfully transferred {len(ver_source)} candidate verification events.")
 
     # 7. Post-Migration Verification Suite
     print("\n" + "=" * 70)
