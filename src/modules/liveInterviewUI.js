@@ -173,3 +173,159 @@ export function setSpeechWarningState(warningEl, message) {
     warningEl.style.display = 'none';
   }
 }
+
+/**
+ * Checks whether a MediaStream still has at least one live (non-ended) track.
+ * @param {MediaStream|null|undefined} stream
+ * @returns {boolean}
+ */
+export function isMediaStreamLive(stream) {
+  if (!stream) return false;
+  if (stream.active === false) return false;
+  const tracks = typeof stream.getVideoTracks === 'function'
+    ? stream.getVideoTracks()
+    : (typeof stream.getTracks === 'function' ? stream.getTracks() : null);
+  if (!Array.isArray(tracks) || tracks.length === 0) {
+    return Boolean(stream.active);
+  }
+  return tracks.some((t) => t && t.readyState !== 'ended');
+}
+
+/**
+ * Produces user-actionable diagnostic copy for getUserMedia camera failures.
+ * @param {any} err
+ * @param {object|undefined} navigatorObj
+ * @returns {{ title: string, detail: string }}
+ */
+export function describeCameraError(err, navigatorObj = globalThis?.navigator) {
+  if (!navigatorObj?.mediaDevices || typeof navigatorObj.mediaDevices.getUserMedia !== 'function') {
+    return {
+      title: 'Camera not accessible',
+      detail: 'Camera API unavailable. Open InterviewIQ via localhost or HTTPS.'
+    };
+  }
+  const name = String(err?.name || '');
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return {
+      title: 'Camera permission blocked',
+      detail: 'Allow camera access in browser site settings, then click Retry.'
+    };
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return {
+      title: 'No camera detected',
+      detail: 'Connect a webcam and click Retry.'
+    };
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+    return {
+      title: 'Camera in use or busy',
+      detail: 'Close other apps/tabs using the webcam, then click Retry.'
+    };
+  }
+  if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
+    return {
+      title: 'Camera format unsupported',
+      detail: 'Your camera rejected the requested resolution. Click Retry.'
+    };
+  }
+  return {
+    title: 'Camera not accessible',
+    detail: 'Check camera permission and hardware connection, then click Retry.'
+  };
+}
+
+/**
+ * Acquires a video-only MediaStream, falling back cleanly to `{ video: true, audio: false }`
+ * when resolution or facingMode constraints are rejected by the hardware/driver.
+ */
+export async function acquireWebcamStream({
+  navigatorObj = globalThis?.navigator,
+  constraints = { video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' }, audio: false }
+} = {}) {
+  if (!navigatorObj?.mediaDevices || typeof navigatorObj.mediaDevices.getUserMedia !== 'function') {
+    const unsupportedErr = new Error('navigator.mediaDevices.getUserMedia is not available in this browser context.');
+    unsupportedErr.name = 'MediaDevicesUnsupportedError';
+    throw unsupportedErr;
+  }
+
+  try {
+    return await navigatorObj.mediaDevices.getUserMedia(constraints);
+  } catch (err) {
+    const name = String(err?.name || '');
+    const canFallback =
+      name === 'OverconstrainedError' ||
+      name === 'ConstraintNotSatisfiedError' ||
+      name === 'TypeError' ||
+      name === 'AbortError' ||
+      name === 'NotFoundError';
+    if (!canFallback) {
+      throw err;
+    }
+    return await navigatorObj.mediaDevices.getUserMedia({ video: true, audio: false });
+  }
+}
+
+/**
+ * Attaches a live MediaStream to a `<video>` element, ensures visible playback,
+ * and hides any fallback overlay.
+ */
+export function attachVideoStreamToElement(videoEl, stream, fallbackEl = null, onFrameReady = null) {
+  if (fallbackEl && fallbackEl.style) {
+    fallbackEl.style.display = 'none';
+  }
+  if (!videoEl) return;
+  if (videoEl.style) {
+    videoEl.style.display = 'block';
+  }
+  videoEl.muted = true;
+  videoEl.autoplay = true;
+  videoEl.playsInline = true;
+  if (typeof videoEl.setAttribute === 'function') {
+    videoEl.setAttribute('muted', '');
+    videoEl.setAttribute('autoplay', '');
+    videoEl.setAttribute('playsinline', '');
+  }
+
+  if (videoEl.srcObject !== stream) {
+    videoEl.srcObject = stream;
+  }
+
+  if (typeof onFrameReady === 'function') {
+    if (typeof videoEl.readyState === 'number' && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+      onFrameReady();
+    } else if (typeof videoEl.addEventListener === 'function') {
+      const handleReady = () => {
+        if (videoEl.videoWidth > 0) {
+          onFrameReady();
+        }
+      };
+      videoEl.addEventListener('loadedmetadata', handleReady, { once: true });
+      videoEl.addEventListener('canplay', handleReady, { once: true });
+      videoEl.addEventListener('playing', handleReady, { once: true });
+    }
+  }
+
+  if (typeof videoEl.play === 'function') {
+    const playPromise = videoEl.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {});
+    }
+  }
+}
+
+/**
+ * Stops every track on a MediaStream and detaches it from any bound `<video>` element.
+ */
+export function stopAndClearMediaStream(stream, videoEl = null) {
+  if (stream && typeof stream.getTracks === 'function') {
+    try {
+      stream.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+    } catch {}
+  }
+  if (videoEl && 'srcObject' in videoEl) {
+    try { videoEl.srcObject = null; } catch {}
+  }
+}

@@ -6,7 +6,12 @@ import {
   renderTelemetryMetricsHTML,
   renderSpeechLangOptionsHTML,
   setSpeechWarningState,
-  setTranscriptBoxState
+  setTranscriptBoxState,
+  isMediaStreamLive,
+  describeCameraError,
+  acquireWebcamStream,
+  attachVideoStreamToElement,
+  stopAndClearMediaStream
 } from './liveInterviewUI.js';
 import { INTERVIEWERS } from '../data/questionBank.js';
 import {
@@ -16,6 +21,7 @@ import {
   createDemoSessionBackend,
   completeDemoSessionBackend,
   fetchDemoFocusEvents,
+  clearPendingFocusQueue,
   saveActiveDemoState,
   clearActiveDemoState,
   renderFocusMonitoringSectionHtml,
@@ -304,7 +310,9 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   let speechPaused = Boolean(liveTranscript);
   let speechWasInterruptedByFocus = false;
   let speechWarning = '';
+  let needsGestureResume = Boolean(options?._recoveryState && phase === 'interview');
   let isFinishing = false;
+  let cleanedUp = false;
   let roundAnswers = sessionState.roundAnswers;
   let answerMode = sessionState.answerMode; // 'auto' (direct auto-listen) | 'manual' (click to speak)
   let demoFocusEventsSnapshot = Array.isArray(sessionState.focusEvents) ? [...sessionState.focusEvents] : [];
@@ -315,6 +323,8 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   let introSpeechTimer = null;
   let remainingSeconds = sessionState.remainingSeconds;
   let videoStream = null;
+  let webcamInitPromise = null;
+  let cameraUnavailable = false;
   let avatarController = null;
   const demoFaceEngine = new FaceAnalysisEngine({ minConfidence: 0.65, minConsecutiveFrames: 2 });
   let videoAnalysisData = {
@@ -388,15 +398,28 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       }
       persistDemoRecoverySnapshot();
     },
-    onFocusRestored: () => {
+    onFocusRestored: async () => {
       const snap = focusMonitor.getState();
       demoFocusEventsSnapshot = snap.focusEvents;
       refreshDemoFocusStatusPill(snap.warningCount);
       persistDemoRecoverySnapshot();
       if (speechWasInterruptedByFocus && answerMode === 'auto' && !speechEngine.isListening) {
         speechWasInterruptedByFocus = false;
-        focusMonitor.suppressTemporarily(1200);
-        void startRecording();
+        let canAutoResume = speechEngine.hasLiveAudioStream();
+        try {
+          if (!canAutoResume && typeof navigator !== 'undefined' && navigator.permissions?.query) {
+            const perm = await navigator.permissions.query({ name: 'microphone' });
+            if (perm?.state === 'granted') {
+              canAutoResume = true;
+            }
+          }
+        } catch {
+          // Safari may throw on permissions.query({ name: 'microphone' }); rely on hasLiveAudioStream()
+        }
+        if (canAutoResume) {
+          focusMonitor.suppressTemporarily(1200);
+          void startRecording();
+        }
       } else {
         speechWasInterruptedByFocus = false;
       }
@@ -405,6 +428,18 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       demoFocusEventsSnapshot = allEvents;
       refreshDemoFocusStatusPill(newCount);
       persistDemoRecoverySnapshot();
+    },
+    onSessionInvalid: ({ interviewId: invalidId } = {}) => {
+      const targetId = invalidId || demoSessionId;
+      clearPendingFocusQueue({ userId: 'demo_guest', sessionMode: 'demo', interviewId: targetId });
+      if (!invalidId || invalidId === demoSessionId) {
+        demoSessionId = null;
+        demoToken = null;
+        sessionState.demoSessionId = null;
+        sessionState.demoToken = null;
+        focusMonitor.setSessionCredentials({ nextInterviewId: null, nextDemoToken: null });
+        persistDemoRecoverySnapshot();
+      }
     }
   });
 
@@ -480,93 +515,177 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   }
 
   // ──── WEBCAM PROCTORING ────
-  async function initWebcam() {
-    try {
-      if (!videoStream) {
-        focusMonitor.suppressTemporarily(1800);
-        videoStream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 480, height: 360, facingMode: 'user' },
-          audio: false
-        });
-        const videoEl = container.querySelector('#demo-webcam-video');
-        if (videoEl) {
-          videoEl.srcObject = videoStream;
-          videoEl.play().catch(() => {});
-        }
-        startVideoAnalysis();
-      }
-    } catch (e) {
-      console.warn('Webcam permission not granted:', e);
-      const videoEl = container.querySelector('#demo-webcam-video');
-      if (videoEl) videoEl.style.display = 'none';
-      const fallback = container.querySelector('#demo-webcam-fallback');
-      if (fallback) fallback.style.display = 'flex';
+  function showCameraFallback(err) {
+    const videoEl = container.querySelector('#demo-webcam-video');
+    if (videoEl) videoEl.style.display = 'none';
+    const fallback = container.querySelector('#demo-webcam-fallback');
+    if (fallback) {
+      fallback.style.display = 'flex';
+      const { title, detail } = describeCameraError(err, typeof navigator !== 'undefined' ? navigator : undefined);
+      const titleEl = fallback.querySelector('#demo-webcam-fallback-title');
+      const detailEl = fallback.querySelector('#demo-webcam-fallback-detail');
+      if (titleEl) titleEl.textContent = title;
+      if (detailEl) detailEl.textContent = detail;
     }
+    const videoBoxEl = container.querySelector('#demo-webcam-box');
+    const noCam = demoFaceEngine.handleNoVideoFrame();
+    renderFaceAlertOverlay(videoBoxEl, noCam);
+    updateVideoMetrics(noCam);
+  }
+
+  async function initWebcam({ retry = false } = {}) {
+    const videoEl = container.querySelector('#demo-webcam-video');
+    const fallbackEl = container.querySelector('#demo-webcam-fallback');
+
+    if (isMediaStreamLive(videoStream)) {
+      cameraUnavailable = false;
+      attachVideoStreamToElement(videoEl, videoStream, fallbackEl, () => {
+        void runDemoFrameAnalysis();
+      });
+      startVideoAnalysis();
+      return videoStream;
+    }
+
+    if (videoStream) {
+      stopAndClearMediaStream(videoStream, videoEl);
+      videoStream = null;
+    }
+
+    if (webcamInitPromise && !retry) {
+      return webcamInitPromise;
+    }
+
+    webcamInitPromise = (async () => {
+      try {
+        if (isFinishing || cleanedUp || phase !== 'interview') return null;
+        focusMonitor.suppressTemporarily(8000);
+        const stream = await acquireWebcamStream();
+        focusMonitor.suppressTemporarily(1200);
+
+        if (isFinishing || cleanedUp || phase !== 'interview') {
+          stopAndClearMediaStream(stream);
+          return null;
+        }
+
+        videoStream = stream;
+        cameraUnavailable = false;
+        const currentVideoEl = container.querySelector('#demo-webcam-video');
+        const currentFallbackEl = container.querySelector('#demo-webcam-fallback');
+        attachVideoStreamToElement(currentVideoEl, videoStream, currentFallbackEl, () => {
+          void runDemoFrameAnalysis();
+        });
+        startVideoAnalysis();
+        return videoStream;
+      } catch (e) {
+        console.warn('Webcam permission not granted:', e);
+        cameraUnavailable = true;
+        showCameraFallback(e);
+        return null;
+      } finally {
+        webcamInitPromise = null;
+      }
+    })();
+
+    return webcamInitPromise;
   }
 
   function stopWebcam() {
-    if (videoStream) {
-      videoStream.getTracks().forEach(t => t.stop());
+    if (demoTelemetryInterval) {
+      clearInterval(demoTelemetryInterval);
+      demoTelemetryInterval = null;
+    }
+    const videoEl = container.querySelector('#demo-webcam-video');
+    stopAndClearMediaStream(videoStream, videoEl);
+    videoStream = null;
+    webcamInitPromise = null;
+  }
+
+  async function runDemoFrameAnalysis() {
+    if (phase !== 'interview' || isFinishing || cleanedUp) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!demoCanvas || !demoCanvasCtx) {
+      demoCanvas = document.createElement('canvas');
+      demoCanvas.width = 64;
+      demoCanvas.height = 48;
+      demoCanvasCtx = demoCanvas.getContext('2d', { willReadFrequently: true });
+    }
+
+    const videoEl = container.querySelector('#demo-webcam-video');
+    const videoBoxEl = container.querySelector('#demo-webcam-box');
+    const fallbackEl = container.querySelector('#demo-webcam-fallback');
+
+    if (videoStream && !isMediaStreamLive(videoStream)) {
+      stopAndClearMediaStream(videoStream, videoEl);
       videoStream = null;
+      cameraUnavailable = true;
+      showCameraFallback(new DOMException('Camera stream ended', 'NotReadableError'));
+      return;
+    }
+
+    // Auto-reattach camera stream if newly rendered video element lost its srcObject
+    if (videoEl && videoStream && (videoEl.srcObject !== videoStream || videoEl.paused)) {
+      attachVideoStreamToElement(videoEl, videoStream, fallbackEl);
+    }
+
+    if (
+      !videoEl ||
+      !videoStream ||
+      videoEl.videoWidth === 0 ||
+      videoEl.paused ||
+      (typeof videoEl.readyState === 'number' && videoEl.readyState < 2)
+    ) {
+      videoAnalysisData.cameraActive = false;
+      const noVideo = demoFaceEngine.handleNoVideoFrame();
+      renderFaceAlertOverlay(videoBoxEl, noVideo);
+      updateVideoMetrics(noVideo);
+      return;
+    }
+
+    try {
+      videoAnalysisData.cameraActive = true;
+      const faceResult = await demoFaceEngine.analyzeFrame(videoEl, demoCanvas, demoCanvasCtx);
+      renderFaceAlertOverlay(videoBoxEl, faceResult);
+
+      videoAnalysisData.faceDetected = faceResult.faceDetected;
+      videoAnalysisData.state = faceResult.state;
+      videoAnalysisData.dominantState = faceResult.dominantState;
+      videoAnalysisData.dominantColor = faceResult.dominantColor;
+      videoAnalysisData.composureScore = faceResult.composureScore;
+      videoAnalysisData.eyeContactScore = faceResult.eyeContactScore;
+      videoAnalysisData.stabilityScore = faceResult.stabilityScore;
+      videoAnalysisData.facePresencePct = faceResult.facePresencePct;
+      videoAnalysisData.confidentScore = faceResult.confidentScore;
+      videoAnalysisData.tensedScore = faceResult.tensedScore;
+      videoAnalysisData.engagedScore = faceResult.engagedScore;
+      videoAnalysisData.detectionConfidence = faceResult.detectionConfidence;
+
+      // Audio presence
+      videoAnalysisData.audioPresenceScore = interviewState === 'RECORDING' ? (liveTranscript ? 92 : 82) : 78;
+
+      updateVideoMetrics(faceResult);
+    } catch (e) {
+      const errResult = demoFaceEngine.handleNoVideoFrame();
+      updateVideoMetrics(errResult);
     }
   }
 
   // Real-time camera & framing computer vision telemetry
   function startVideoAnalysis() {
-    demoCanvas = document.createElement('canvas');
-    demoCanvas.width = 64;
-    demoCanvas.height = 48;
-    demoCanvasCtx = demoCanvas.getContext('2d', { willReadFrequently: true });
+    if (!demoCanvas || !demoCanvasCtx) {
+      demoCanvas = document.createElement('canvas');
+      demoCanvas.width = 64;
+      demoCanvas.height = 48;
+      demoCanvasCtx = demoCanvas.getContext('2d', { willReadFrequently: true });
+    }
 
     if (demoTelemetryInterval) clearInterval(demoTelemetryInterval);
-    demoTelemetryInterval = setInterval(async () => {
+    demoTelemetryInterval = setInterval(() => {
       if (phase !== 'interview') {
         clearInterval(demoTelemetryInterval);
+        demoTelemetryInterval = null;
         return;
       }
-      const videoEl = container.querySelector('#demo-webcam-video');
-      const videoBoxEl = container.querySelector('#demo-webcam-box');
-
-      // Auto-reattach camera stream if newly rendered video element lost its srcObject
-      if (videoEl && videoStream && (videoEl.srcObject !== videoStream || videoEl.paused)) {
-        videoEl.srcObject = videoStream;
-        videoEl.play().catch(() => {});
-      }
-
-      if (!videoEl || !videoStream || videoEl.videoWidth === 0 || videoEl.paused) {
-        videoAnalysisData.cameraActive = false;
-        const noVideo = demoFaceEngine.handleNoVideoFrame();
-        renderFaceAlertOverlay(videoBoxEl, noVideo);
-        updateVideoMetrics(noVideo);
-        return;
-      }
-
-      try {
-        videoAnalysisData.cameraActive = true;
-        const faceResult = await demoFaceEngine.analyzeFrame(videoEl, demoCanvas, demoCanvasCtx);
-        renderFaceAlertOverlay(videoBoxEl, faceResult);
-
-        videoAnalysisData.faceDetected = faceResult.faceDetected;
-        videoAnalysisData.state = faceResult.state;
-        videoAnalysisData.dominantState = faceResult.dominantState;
-        videoAnalysisData.dominantColor = faceResult.dominantColor;
-        videoAnalysisData.composureScore = faceResult.composureScore;
-        videoAnalysisData.eyeContactScore = faceResult.eyeContactScore;
-        videoAnalysisData.stabilityScore = faceResult.stabilityScore;
-        videoAnalysisData.facePresencePct = faceResult.facePresencePct;
-        videoAnalysisData.confidentScore = faceResult.confidentScore;
-        videoAnalysisData.tensedScore = faceResult.tensedScore;
-        videoAnalysisData.engagedScore = faceResult.engagedScore;
-        videoAnalysisData.detectionConfidence = faceResult.detectionConfidence;
-
-        // Audio presence
-        videoAnalysisData.audioPresenceScore = interviewState === 'RECORDING' ? (liveTranscript ? 92 : 82) : 78;
-
-        updateVideoMetrics(faceResult);
-      } catch (e) {
-        const errResult = demoFaceEngine.handleNoVideoFrame();
-        updateVideoMetrics(errResult);
-      }
+      void runDemoFrameAnalysis();
     }, 1200);
   }
 
@@ -680,8 +799,8 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     // Initialize controller on preview avatar for natural blinking
     avatarController = new HumanAvatarController(container, speechEngine, sessionInterviewer.id);
 
-    container.querySelector('#demo-start-btn').addEventListener('click', () => {
-      void requestInterviewFullscreen(document.documentElement);
+    container.querySelector('#demo-start-btn').addEventListener('click', async () => {
+      focusMonitor.suppressTemporarily(2500);
       phase = 'interview';
       sessionState.phase = 'interview';
       if (onPhaseChange) onPhaseChange('interview', sessionState);
@@ -710,8 +829,13 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       });
 
       renderInterviewUI();
+      // Request camera & microphone permissions on the active page
+      await Promise.all([
+        initWebcam(),
+        speechEngine.ensureMicrophoneStream()
+      ]);
+      if (cleanedUp || isFinishing || phase !== 'interview') return;
       startTimer();
-      initWebcam();
 
       // Short delay then interviewer greets and articulates the first question
       if (introSpeechTimer) clearTimeout(introSpeechTimer);
@@ -777,7 +901,18 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     }, 1000);
   }
 
-  function speakCurrentQuestion() {
+  async function speakCurrentQuestion() {
+    if (cleanedUp || isFinishing) return;
+    needsGestureResume = false;
+    if (speechEngine.isListening || interviewState === 'RECORDING') {
+      const paused = await speechEngine.pauseCandidateRecording();
+      if (paused?.transcript) {
+        liveTranscript = paused.transcript;
+        liveRawTranscript = paused.rawTranscript || paused.transcript;
+      }
+      speechPaused = Boolean(liveTranscript);
+    }
+    if (cleanedUp || isFinishing) return;
     interviewState = 'INTERVIEWER_SPEAKING';
     speechEngine.setContext({
       questionText: getCurrentQuestionText(),
@@ -790,17 +925,17 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
     if (avatarController) {
       avatarController.speakText(fullSpeech, () => {
+        if (cleanedUp || isFinishing || phase !== 'interview') return;
         onInterviewerFinishedSpeaking();
       });
     }
   }
 
   async function startRecording() {
+    needsGestureResume = false;
     const resumingPaused = speechPaused && Boolean(liveTranscript);
     speechPaused = false;
     speechWarning = '';
-    interviewState = 'RECORDING';
-    updateUIState();
     if (!resumingPaused) {
       liveTranscript = '';
       liveRawTranscript = '';
@@ -808,10 +943,19 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     }
 
     setSpeechWarningState(container.querySelector('#demo-speech-warning'), '');
-    focusMonitor.suppressTemporarily(1800);
+    focusMonitor.suppressTemporarily(8000);
 
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
+      onStateChange: (st) => {
+        if (st === 'LISTENING') {
+          interviewState = 'RECORDING';
+          updateUIState();
+        } else if (st === 'ERROR' || st === 'UNSUPPORTED') {
+          interviewState = 'WAITING_FOR_ANSWER';
+          updateUIState();
+        }
+      },
       onTranscriptUpdate: ({ transcript, rawTranscript, fillers }) => {
         liveTranscript = transcript;
         liveRawTranscript = rawTranscript || transcript;
@@ -829,7 +973,21 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           bar.style.height = `${h}px`;
         });
       },
-      onStateChange: () => {},
+      onStateChange: (state) => {
+        if (state === 'NO_SPEECH' && interviewState === 'RECORDING' && !liveTranscript) {
+          const box = container.querySelector('#demo-transcript-box');
+          setTranscriptBoxState(
+            box,
+            'listening',
+            '🎙️ Mic active — no speech detected yet. Speak clearly into your microphone...'
+          );
+          return;
+        }
+        if ((state === 'UNSUPPORTED' || state === 'ERROR' || state === 'PAUSED') && interviewState === 'RECORDING' && !speechEngine.isListening) {
+          interviewState = 'WAITING_FOR_ANSWER';
+          updateUIState();
+        }
+      },
       onError: (message) => {
         speechWarning = message;
         setSpeechWarningState(container.querySelector('#demo-speech-warning'), message);
@@ -839,6 +997,12 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         }
       }
     });
+
+    focusMonitor.suppressTemporarily(1200);
+    if (interviewState === 'RECORDING' && !speechEngine.isListening) {
+      interviewState = 'WAITING_FOR_ANSWER';
+      updateUIState();
+    }
   }
 
   async function submitAnswer() {
@@ -907,6 +1071,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   function finishDemo(completionStatus = 'completed') {
     if (isFinishing) return;
     isFinishing = true;
+    cleanedUp = true;
 
     const focusSnap = focusMonitor.getState();
     demoFocusEventsSnapshot = [...focusSnap.focusEvents];
@@ -1010,6 +1175,11 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     if (actionContainer) {
       if (interviewState === 'WAITING_FOR_ANSWER') {
         actionContainer.innerHTML = `
+          ${needsGestureResume ? `
+            <button type="button" id="demo-resume-audio-btn" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.75rem 1.25rem; font-weight: 600;">
+              🔊 Hear Question
+            </button>
+          ` : ''}
           <button type="button" id="demo-start-rec-btn" class="btn btn-primary" style="box-shadow: 0 0 20px rgba(99,102,241,0.35); display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.75rem 1.6rem; font-weight: 600;">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
@@ -1021,6 +1191,12 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
             ⌨️ Submit Typed Answer
           </button>
         `;
+        const resumeAudioBtn = container.querySelector('#demo-resume-audio-btn');
+        if (resumeAudioBtn) {
+          resumeAudioBtn.addEventListener('click', () => {
+            void speakCurrentQuestion();
+          });
+        }
         const startRec = container.querySelector('#demo-start-rec-btn');
         if (startRec) startRec.addEventListener('click', startRecording);
         const submitText = container.querySelector('#demo-submit-text-btn');
@@ -1152,9 +1328,13 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
               <!-- LEFT: Candidate Live Video (Vertical) -->
               <div id="demo-webcam-box" style="width: 100%; height: 100%; min-height: 140px; background: #000; border-radius: var(--radius-sm); overflow: hidden; position: relative; border: 1px solid var(--border-subtle); transition: border-color 0.3s, box-shadow 0.3s;">
                 <video id="demo-webcam-video" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1);"></video>
-                <div id="demo-webcam-fallback" style="display: none; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; color: var(--text-muted); background: #0a0f1e;">
-                  <div style="font-size: 1.8rem; margin-bottom: 0.2rem;">📷</div>
-                  <span style="font-size: 0.68rem;">Camera not accessible</span>
+                <div id="demo-webcam-fallback" style="display: none; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0.65rem; gap: 0.35rem; color: var(--text-muted); background: #0a0f1e;">
+                  <div style="font-size: 1.5rem; line-height: 1;">📷</div>
+                  <span id="demo-webcam-fallback-title" style="font-size: 0.72rem; font-weight: 700; color: #f8fafc;">Camera not accessible</span>
+                  <span id="demo-webcam-fallback-detail" style="font-size: 0.62rem; color: #94a3b8; line-height: 1.3;">Allow camera permission in your browser settings, then click Retry.</span>
+                  <button type="button" id="demo-retry-cam-btn" class="btn btn-secondary btn-sm" style="margin-top: 0.15rem; font-size: 0.64rem; padding: 0.2rem 0.65rem;">
+                    Retry Camera
+                  </button>
                 </div>
 
                 <!-- Live Grid Overlay -->
@@ -1263,9 +1443,16 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
     // Reattach existing live webcam stream to the newly rendered video element
     const webcamVideo = container.querySelector('#demo-webcam-video');
-    if (webcamVideo && videoStream) {
-      webcamVideo.srcObject = videoStream;
-      webcamVideo.play().catch(() => {});
+    const webcamFallback = container.querySelector('#demo-webcam-fallback');
+    if (webcamVideo && isMediaStreamLive(videoStream)) {
+      attachVideoStreamToElement(webcamVideo, videoStream, webcamFallback);
+    }
+
+    const retryCamBtn = container.querySelector('#demo-retry-cam-btn');
+    if (retryCamBtn) {
+      retryCamBtn.addEventListener('click', () => {
+        void initWebcam({ retry: true });
+      });
     }
 
     // Initialize controller for the active interview screen
@@ -1275,7 +1462,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     const replayBtn = container.querySelector('#demo-replay-btn');
     if (replayBtn) {
       replayBtn.addEventListener('click', () => {
-        speakCurrentQuestion();
+        void speakCurrentQuestion();
       });
     }
 
@@ -1348,8 +1535,14 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     }
 
     updateUIState();
-    updateVideoMetrics();
-    initWebcam();
+    if (cameraUnavailable) {
+      updateVideoMetrics(demoFaceEngine.handleNoVideoFrame());
+    } else if (isMediaStreamLive(videoStream) && demoFaceEngine.state === 'ANALYSIS_READY') {
+      updateVideoMetrics(videoAnalysisData);
+    } else {
+      updateVideoMetrics({ state: 'INITIALIZING', faceDetected: false, facePresencePct: 0 });
+    }
+    void initWebcam();
   }
 
   // ──── FINAL REPORT SCREEN ────
@@ -1692,9 +1885,19 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
   // ──── BOOT ────
   sessionState.cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
     focusMonitor.stop();
-    if (introSpeechTimer) clearTimeout(introSpeechTimer);
-    if (timerInterval) clearInterval(timerInterval);
+    speechEngine.stopSpeaking();
+    speechEngine.reset();
+    if (introSpeechTimer) {
+      clearTimeout(introSpeechTimer);
+      introSpeechTimer = null;
+    }
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+    }
     if (avatarController) avatarController.destroy();
     stopWebcam();
   };
@@ -1726,11 +1929,32 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     }
     focusMonitor.start();
     if (onPhaseChange) onPhaseChange('interview', sessionState);
+    if (options?._recoveryState) {
+      interviewState = 'WAITING_FOR_ANSWER';
+      sessionState.interviewState = 'WAITING_FOR_ANSWER';
+      needsGestureResume = true;
+    }
     renderInterviewUI();
     updateUIState();
     if (options?._recoveryState) {
       startTimer();
-      speakCurrentQuestion();
+      // Validate recovered demo session on backend without auto-triggering blocked audio playback.
+      if (demoSessionId && demoToken) {
+        void fetchDemoFocusEvents(demoSessionId, demoToken, {
+          fetchFn: options?.fetchFn || globalThis?.fetch
+        }).then((res) => {
+          if (cleanedUp || isFinishing) return;
+          if (res?.terminal) {
+            clearPendingFocusQueue({ userId: 'demo_guest', sessionMode: 'demo', interviewId: demoSessionId });
+            demoSessionId = null;
+            demoToken = null;
+            sessionState.demoSessionId = null;
+            sessionState.demoToken = null;
+            focusMonitor.setSessionCredentials({ nextInterviewId: null, nextDemoToken: null });
+            persistDemoRecoverySnapshot();
+          }
+        });
+      }
     }
   } else {
     if (onPhaseChange) onPhaseChange('intro', sessionState);

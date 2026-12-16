@@ -260,7 +260,13 @@ export class FaceAnalysisEngine {
     const currentSeq = ++this.frameSequence;
 
     // STEP 1: Frame & Camera Hardware Validation
-    if (!videoEl || videoEl.videoWidth === 0 || videoEl.paused || videoEl.ended) {
+    if (
+      !videoEl ||
+      videoEl.videoWidth === 0 ||
+      videoEl.paused ||
+      videoEl.ended ||
+      (typeof videoEl.readyState === 'number' && videoEl.readyState < 2)
+    ) {
       this.consecutiveFaceFrames = 0;
       return this.transitionState(FaceEngineState.CAMERA_UNAVAILABLE, currentSeq, {
         message: 'Camera Unavailable — Please ensure camera is connected and permitted'

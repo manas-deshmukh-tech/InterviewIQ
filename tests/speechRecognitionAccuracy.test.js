@@ -363,4 +363,95 @@ test('InterviewIQ — Speech Recognition Accuracy, Abbreviations, Accents & Pipe
       configurable: true
     });
   });
+
+  await t.test('10. Unsupported Web Speech, mic permission denial, language fallback & TTS cancel safety', async () => {
+    // A. Missing SpeechRecognition emits UNSUPPORTED + clear error + sets isListening = false
+    const prevRec = globalThis.window.SpeechRecognition;
+    globalThis.window.SpeechRecognition = undefined;
+    const unsupportedEngine = new SpeechEngine();
+    const uStates = [];
+    const uErrors = [];
+    await unsupportedEngine.startCandidateRecording({
+      onStateChange: (s) => uStates.push(s),
+      onError: (e) => uErrors.push(e)
+    });
+    assert.equal(unsupportedEngine.isListening, false);
+    assert.equal(uStates.at(-1), 'UNSUPPORTED');
+    assert.ok(uErrors.at(-1).toLowerCase().includes('not supported') || uErrors.at(-1).toLowerCase().includes('unavailable'));
+    globalThis.window.SpeechRecognition = prevRec;
+
+    // B. getUserMedia NotAllowedError stops listening cleanly without starting SpeechRecognition
+    const prevMedia = globalThis.navigator.mediaDevices;
+    Object.defineProperty(globalThis.navigator, 'mediaDevices', {
+      value: {
+        async getUserMedia() {
+          const err = new Error('Permission denied');
+          err.name = 'NotAllowedError';
+          throw err;
+        }
+      },
+      configurable: true
+    });
+    const deniedEngine = new SpeechEngine();
+    const startsBeforeDeny = deniedEngine.recognition.startCount;
+    const denyStates = [];
+    const denyErrors = [];
+    await deniedEngine.startCandidateRecording({
+      onStateChange: (s) => denyStates.push(s),
+      onError: (e) => denyErrors.push(e)
+    });
+    assert.equal(deniedEngine.isListening, false);
+    assert.equal(denyStates.at(-1), 'ERROR');
+    assert.ok(denyErrors.at(-1).toLowerCase().includes('denied'));
+    assert.equal(deniedEngine.recognition.startCount, startsBeforeDeny);
+    Object.defineProperty(globalThis.navigator, 'mediaDevices', {
+      value: prevMedia,
+      configurable: true
+    });
+
+    // C. language-not-supported falls back from en-IN to en-US gracefully
+    const langEngine = new SpeechEngine();
+    langEngine.setRecognitionLang('en-IN', { persist: false });
+    const langErrors = [];
+    await langEngine.startCandidateRecording({
+      onError: (e) => langErrors.push(e)
+    });
+    langEngine.recognition.onerror({ error: 'language-not-supported' });
+    assert.equal(langEngine.getRecognitionLang(), 'en-US');
+    assert.equal(langEngine.recognition.lang, 'en-US');
+    assert.equal(langEngine.isListening, true);
+    assert.ok(langErrors.at(-1).includes('English (US)'));
+
+    // D. network error stops cleanly after repeated failures rather than silently staying active
+    langEngine.recognition.onerror({ error: 'network' });
+    assert.equal(langEngine.isListening, true);
+    langEngine.recognition.onerror({ error: 'network' });
+    assert.equal(langEngine.isListening, false);
+    assert.ok(langErrors.at(-1).toLowerCase().includes('network'));
+
+    // E. Canceling an utterance via speak() / stopSpeaking() ignores stale onerror('canceled')
+    const prevSynth = globalThis.window.speechSynthesis;
+    const prevUtt = globalThis.SpeechSynthesisUtterance;
+    const utts = [];
+    globalThis.SpeechSynthesisUtterance = function FakeUtterance(text) {
+      this.text = text;
+    };
+    globalThis.window.speechSynthesis = {
+      getVoices: () => [],
+      cancel: () => {},
+      speak: (u) => { utts.push(u); }
+    };
+    const ttsEngine = new SpeechEngine();
+    let staleCalled = false;
+    let activeCalled = false;
+    ttsEngine.speak('First', 'vikram', () => { staleCalled = true; });
+    const firstUtt = utts[0];
+    ttsEngine.speak('Second', 'vikram', () => { activeCalled = true; });
+    firstUtt.onerror({ error: 'canceled' });
+    assert.equal(staleCalled, false);
+    utts[1].onend();
+    assert.equal(activeCalled, true);
+    globalThis.window.speechSynthesis = prevSynth;
+    globalThis.SpeechSynthesisUtterance = prevUtt;
+  });
 });
