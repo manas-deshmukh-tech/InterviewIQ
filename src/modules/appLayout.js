@@ -3,6 +3,7 @@ import { renderInterviewSetup } from './interviewSetup.js';
 import { groupInterviewSessions, getSessionScore } from './interviewGrouping.js';
 import { renderStudentDashboard } from './dashboardAnalytics.js';
 import { renderMyPreparation } from './preparation.js';
+import { mountMyProgress } from './myProgress.js';
 
 export const STORAGE_SIDEBAR_COLLAPSED = 'ai_interview_sidebar_collapsed_v1';
 
@@ -314,7 +315,7 @@ export function renderAppLayout(container, {
       case 'my_preparation':
         return `<div id="subview-my-preparation"></div>`;
       case 'my_progress':
-        return renderMyProgress();
+        return `<div id="subview-my-progress"></div>`;
       default:
         return `<div id="subview-dashboard-analytics"></div>`;
     }
@@ -967,6 +968,21 @@ export function renderAppLayout(container, {
         }
       });
     });
+
+    // My Progress subview
+    if (currentActiveTab === 'my_progress') {
+      const progressRoot = container.querySelector('#subview-my-progress');
+      if (progressRoot) {
+        mountMyProgress(progressRoot, user, {
+          onNavigate: (tab) => {
+            if (!tab) return;
+            currentActiveTab = tab;
+            if (onTabChange) onTabChange(tab);
+            render();
+          },
+        });
+      }
+    }
 
     // My Preparation subview
     if (currentActiveTab === 'my_preparation') {

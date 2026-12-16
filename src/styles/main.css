@@ -5508,3 +5508,213 @@ body.logged-in-app #app.container {
 
 
 
+
+/* ============================================================================
+   My Progress — Interview Performance Analytics
+   ============================================================================ */
+.mp-container {
+  padding: 1.75rem 2.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.mp-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.mp-title {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--text-main);
+  margin: 0;
+}
+
+.mp-subtitle,
+.mp-muted {
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  margin: 0.25rem 0 0;
+}
+
+.mp-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-radius: var(--radius-md);
+}
+
+.mp-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 150px;
+  flex: 1;
+}
+
+.mp-filter-group label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mp-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1rem;
+}
+
+.mp-kpi-card {
+  padding: 1.15rem 1.35rem;
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.mp-kpi-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mp-kpi-value {
+  font-size: 1.85rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.mp-section {
+  padding: 1.25rem 1.5rem;
+  border-radius: var(--radius-md);
+}
+
+.mp-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.mp-compare-selectors {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.mp-compare-grid,
+.mp-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1.25rem;
+}
+
+.mp-radar-svg {
+  width: 100%;
+  max-width: 280px;
+  display: block;
+  margin: 0 auto;
+}
+
+.mp-metric-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.88rem;
+}
+
+.mp-delta-improved { color: #10b981; font-weight: 700; }
+.mp-delta-declined { color: #ef4444; font-weight: 700; }
+.mp-delta-stable { color: var(--text-muted); font-weight: 600; }
+.mp-delta-unavailable { color: var(--text-muted); }
+
+.mp-warning {
+  font-size: 0.84rem;
+  color: #f59e0b;
+  margin: 0 0 0.75rem;
+}
+
+.mp-insight-item,
+.mp-rec-item {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.88rem;
+}
+
+.mp-empty-state {
+  padding: 2rem;
+  text-align: center;
+  border-radius: var(--radius-md);
+}
+
+.mp-bar-legend {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-bottom: 0.5rem;
+}
+
+.mp-dot-a,
+.mp-dot-b {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+}
+
+.mp-dot-a { background: #94a3b8; }
+.mp-dot-b { background: #38bdf8; }
+
+.mp-bar-svg {
+  width: 100%;
+  max-width: 340px;
+  display: block;
+}
+
+.mp-question-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.mp-question-row {
+  padding: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.mp-question-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.mp-question-text {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
