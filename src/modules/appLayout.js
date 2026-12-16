@@ -61,6 +61,8 @@ function setElementCollapsedClass(el, collapsed) {
  *
  * Main content area displays a clean blank page by default on sign in / sign up.
  */
+let activeDocumentMenuClickHandler = null;
+
 export function renderAppLayout(container, {
   currentUser,
   activeTab = 'dashboard',
@@ -840,12 +842,17 @@ export function renderAppLayout(container, {
         menuToggle.setAttribute('aria-expanded', !isVisible);
       });
 
-      document.addEventListener('click', (e) => {
+      if (activeDocumentMenuClickHandler && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('click', activeDocumentMenuClickHandler);
+        activeDocumentMenuClickHandler = null;
+      }
+      activeDocumentMenuClickHandler = (e) => {
         if (!menuToggle.contains(e.target) && !dropdownMenu.contains(e.target)) {
           dropdownMenu.style.display = 'none';
           menuToggle.setAttribute('aria-expanded', 'false');
         }
-      });
+      };
+      document.addEventListener('click', activeDocumentMenuClickHandler);
     }
 
     if (editProfileBtn) {
@@ -1005,4 +1012,13 @@ export function renderAppLayout(container, {
   }
 
   render();
+
+  return {
+    cleanup: () => {
+      if (activeDocumentMenuClickHandler && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('click', activeDocumentMenuClickHandler);
+        activeDocumentMenuClickHandler = null;
+      }
+    }
+  };
 }

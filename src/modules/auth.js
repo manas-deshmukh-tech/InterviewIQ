@@ -49,48 +49,71 @@ export function getAuthHeaders() {
   return headers;
 }
 
+let pendingBackendSyncPromise = null;
+
 // Sync local cache with Python database
 export async function syncWithPythonBackend() {
-  try {
-    const controller = new AbortController();
-    const tId = setTimeout(() => controller.abort(), 2500);
+  if (pendingBackendSyncPromise) {
+    return pendingBackendSyncPromise;
+  }
 
-    const headers = getAuthHeaders();
-    const token = localStorage.getItem(STORAGE_AUTH_TOKEN);
+  pendingBackendSyncPromise = (async () => {
+    let authenticated = false;
+    let expired = false;
+    try {
+      const controller = new AbortController();
+      const tId = setTimeout(() => controller.abort(), 2500);
 
-    // If logged in, fetch authoritative user profile from MySQL /me endpoint
-    if (token) {
-      try {
-        const meRes = await fetch(`${API_BASE}/auth/me`, { headers, signal: controller.signal });
-        if (meRes.ok) {
-          const meJson = await meRes.json();
-          if (meJson.success && meJson.user) {
-            authState.setCurrentUser(meJson.user);
+      const headers = getAuthHeaders();
+      const token = localStorage.getItem(STORAGE_AUTH_TOKEN);
+
+      // If logged in, fetch authoritative user profile from MySQL /me endpoint
+      let tokenCleared = false;
+      if (token) {
+        try {
+          const meRes = await fetch(`${API_BASE}/auth/me`, { headers, signal: controller.signal });
+          if (meRes.ok) {
+            const meJson = await meRes.json();
+            if (meJson.success && meJson.user) {
+              authState.setCurrentUser(meJson.user);
+              authenticated = true;
+            }
+          } else if (meRes.status === 401) {
+            authState.logout();
+            tokenCleared = true;
+            expired = true;
+          }
+        } catch (err) {
+          // silent on transient network issues
+        }
+      }
+
+      // Only fetch interviews if the user is authenticated (has a token).
+      // The /api/interviews endpoint requires authentication; calling it
+      // without a token produces a 401 Unauthorized console error.
+      if (token && !tokenCleared) {
+        const iRes = await fetch(`${API_BASE}/interviews`, { headers, signal: controller.signal }).catch(() => null);
+        clearTimeout(tId);
+
+        if (iRes && iRes.ok) {
+          const iJson = await iRes.json();
+          if (iJson.success && iJson.interviews?.length) {
+            localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(iJson.interviews));
           }
         }
-      } catch (err) {
-        // silent
+      } else {
+        clearTimeout(tId);
       }
+    } catch (err) {
+      console.info('Database offline fallback active:', err?.message);
     }
+    return { authenticated, expired };
+  })();
 
-    // Only fetch interviews if the user is authenticated (has a token).
-    // The /api/interviews endpoint requires authentication; calling it
-    // without a token produces a 401 Unauthorized console error.
-    if (token) {
-      const iRes = await fetch(`${API_BASE}/interviews`, { headers, signal: controller.signal }).catch(() => null);
-      clearTimeout(tId);
-
-      if (iRes && iRes.ok) {
-        const iJson = await iRes.json();
-        if (iJson.success && iJson.interviews?.length) {
-          localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(iJson.interviews));
-        }
-      }
-    } else {
-      clearTimeout(tId);
-    }
-  } catch (err) {
-    console.info('Database offline fallback active:', err?.message);
+  try {
+    return await pendingBackendSyncPromise;
+  } finally {
+    pendingBackendSyncPromise = null;
   }
 }
 
@@ -178,7 +201,6 @@ function initStorage() {
 }
 
 initStorage();
-syncWithPythonBackend();
 
 export const authState = {
   getUsers() {
@@ -244,6 +266,11 @@ export const authState = {
       } else {
         const errJson = await res.json().catch(() => ({}));
         if (errJson.detail) throw new Error(errJson.detail);
+        throw new Error(
+          res.status >= 500
+            ? 'Registration service unavailable. Please verify the backend server is running.'
+            : 'Registration failed. Please try again.'
+        );
       }
     } catch (e) {
       if (e.message && !e.message.includes('fetch') && e.message !== 'Load failed' && !e.message.includes('NetworkError')) {
@@ -349,15 +376,22 @@ export const authState = {
   },
 
   async login(email, password) {
-    // 1. Try Python API
+    const cleanEmail = String(email || '').trim();
+    if (!cleanEmail) {
+      throw new Error('Email address is required.');
+    }
+    if (!password) {
+      throw new Error('Password is required.');
+    }
+
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email: cleanEmail, password })
       });
       if (res.ok) {
-        const json = await res.json();
+        const json = await res.json().catch(() => ({}));
         if (json.success && json.user) {
           if (json.access_token) {
             localStorage.setItem(STORAGE_AUTH_TOKEN, json.access_token);
@@ -366,35 +400,20 @@ export const authState = {
           this.setCurrentUser(json.user);
           return json.user;
         }
-      } else {
-        const errJson = await res.json().catch(() => ({}));
-        if (errJson.detail === 'EMAIL_UNVERIFIED') throw new Error('EMAIL_UNVERIFIED');
-        if (errJson.detail) throw new Error(errJson.detail);
+        throw new Error(json.detail || 'Unexpected authentication response from server.');
       }
+
+      const errJson = await res.json().catch(() => ({}));
+      if (errJson.detail === 'EMAIL_UNVERIFIED') throw new Error('EMAIL_UNVERIFIED');
+      if (errJson.detail) throw new Error(errJson.detail);
+      throw new Error(
+        res.status >= 500
+          ? 'Could not connect to backend server. Please verify the API is running.'
+          : 'Sign in failed. Please check your credentials and try again.'
+      );
     } catch (e) {
-      if (e.message && !e.message.includes('fetch') && e.message !== 'Load failed' && !e.message.includes('NetworkError')) {
-        throw e;
-      }
-      console.info('Using local login fallback');
+      throw normalizeNetworkError(e);
     }
-
-    // 2. Local fallback
-    const users = this.getUsers();
-    const user = users.find(u => u.email.toLowerCase() === email.toLowerCase());
-
-    if (!user) {
-      throw new Error('No account found with this email.');
-    }
-    const legacyHash = await sha256(password);
-    if (user.passwordHash !== password && user.passwordHash !== legacyHash) {
-      throw new Error('Incorrect password provided.');
-    }
-    if (!user.verified) {
-      throw new Error('EMAIL_UNVERIFIED');
-    }
-
-    this.setCurrentUser(user);
-    return user;
   },
 
   setCurrentUser(user) {
