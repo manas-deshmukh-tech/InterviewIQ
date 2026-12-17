@@ -2094,7 +2094,8 @@ def get_my_preparation(current_user: Dict[str, Any] = Depends(sec.get_current_us
     """
     fresh_user = db.get_user_by_id(current_user["id"]) or current_user
     saved_rows = db.get_preparation_progress(fresh_user["id"])
-    roadmap = prep_roadmap.build_preparation_roadmap(fresh_user, saved_rows)
+    interviews = db.list_interviews(user_id=fresh_user["id"])
+    roadmap = prep_roadmap.build_preparation_roadmap(fresh_user, saved_rows, interviews=interviews)
     return {"success": True, "preparation": roadmap}
 
 
@@ -2105,7 +2106,8 @@ def get_my_preparation_summary(current_user: Dict[str, Any] = Depends(sec.get_cu
     """
     fresh_user = db.get_user_by_id(current_user["id"]) or current_user
     saved_rows = db.get_preparation_progress(fresh_user["id"])
-    roadmap = prep_roadmap.build_preparation_roadmap(fresh_user, saved_rows)
+    interviews = db.list_interviews(user_id=fresh_user["id"])
+    roadmap = prep_roadmap.build_preparation_roadmap(fresh_user, saved_rows, interviews=interviews)
     return {
         "success": True,
         "summary": {
@@ -2157,7 +2159,8 @@ def update_preparation_topic_status(
     )
 
     all_rows = db.get_preparation_progress(fresh_user["id"])
-    roadmap = prep_roadmap.build_preparation_roadmap(fresh_user, all_rows)
+    interviews = db.list_interviews(user_id=fresh_user["id"])
+    roadmap = prep_roadmap.build_preparation_roadmap(fresh_user, all_rows, interviews=interviews)
     return {
         "success": True,
         "updatedTopic": updated_row,

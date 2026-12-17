@@ -3,6 +3,7 @@ import { renderInterviewSetup } from './interviewSetup.js';
 import { groupInterviewSessions, getSessionScore } from './interviewGrouping.js';
 import { renderStudentDashboard } from './dashboardAnalytics.js';
 import { renderMyPreparation } from './preparation.js';
+import { mountMyProgress } from './myProgress.js';
 
 export const STORAGE_SIDEBAR_COLLAPSED = 'ai_interview_sidebar_collapsed_v1';
 
@@ -61,6 +62,8 @@ function setElementCollapsedClass(el, collapsed) {
  *
  * Main content area displays a clean blank page by default on sign in / sign up.
  */
+let activeDocumentMenuClickHandler = null;
+
 export function renderAppLayout(container, {
   currentUser,
   activeTab = 'dashboard',
@@ -312,7 +315,7 @@ export function renderAppLayout(container, {
       case 'my_preparation':
         return `<div id="subview-my-preparation"></div>`;
       case 'my_progress':
-        return renderMyProgress();
+        return `<div id="subview-my-progress"></div>`;
       default:
         return `<div id="subview-dashboard-analytics"></div>`;
     }
@@ -840,12 +843,17 @@ export function renderAppLayout(container, {
         menuToggle.setAttribute('aria-expanded', !isVisible);
       });
 
-      document.addEventListener('click', (e) => {
+      if (activeDocumentMenuClickHandler && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('click', activeDocumentMenuClickHandler);
+        activeDocumentMenuClickHandler = null;
+      }
+      activeDocumentMenuClickHandler = (e) => {
         if (!menuToggle.contains(e.target) && !dropdownMenu.contains(e.target)) {
           dropdownMenu.style.display = 'none';
           menuToggle.setAttribute('aria-expanded', 'false');
         }
-      });
+      };
+      document.addEventListener('click', activeDocumentMenuClickHandler);
     }
 
     if (editProfileBtn) {
@@ -961,6 +969,21 @@ export function renderAppLayout(container, {
       });
     });
 
+    // My Progress subview
+    if (currentActiveTab === 'my_progress') {
+      const progressRoot = container.querySelector('#subview-my-progress');
+      if (progressRoot) {
+        mountMyProgress(progressRoot, user, {
+          onNavigate: (tab) => {
+            if (!tab) return;
+            currentActiveTab = tab;
+            if (onTabChange) onTabChange(tab);
+            render();
+          },
+        });
+      }
+    }
+
     // My Preparation subview
     if (currentActiveTab === 'my_preparation') {
       const prepRoot = container.querySelector('#subview-my-preparation');
@@ -1005,4 +1028,13 @@ export function renderAppLayout(container, {
   }
 
   render();
+
+  return {
+    cleanup: () => {
+      if (activeDocumentMenuClickHandler && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('click', activeDocumentMenuClickHandler);
+        activeDocumentMenuClickHandler = null;
+      }
+    }
+  };
 }

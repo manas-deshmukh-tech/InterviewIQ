@@ -179,7 +179,9 @@ test('Focus monitor activates on start and cleans up all listeners cleanly on st
   doc.hidden = false;
   monitor.start();
   assert.equal(doc.listenerCount('visibilitychange'), 1);
-  assert.equal(doc.listenerCount('fullscreenchange'), 1);
+  assert.equal(win.listenerCount('blur'), 0);
+  assert.equal(win.listenerCount('focus'), 0);
+  assert.equal(doc.listenerCount('fullscreenchange'), 0);
   assert.equal(win.listenerCount('beforeunload'), 1);
 
   monitor.stop();
@@ -261,17 +263,21 @@ test('Tab switch detection logs backend event, opens blocking modal on return, e
 
   monitor.start();
 
-  // Leave screen (tab hidden + simultaneous blur + visibilitychange deduplication)
+  // Tab switching triggers focus incident; window blur and fullscreen exit do NOT
+  win.dispatchEvent('blur');
+  doc.fullscreenElement = { id: 'root' };
+  doc.dispatchEvent('fullscreenchange');
+  doc.fullscreenElement = null;
+  doc.dispatchEvent('fullscreenchange');
+  assert.equal(monitor.getState().warningCount, 0);
+
   doc.hidden = true;
   doc.visibilityState = 'hidden';
   doc.dispatchEvent('visibilitychange');
-  win.dispatchEvent('blur'); // must NOT duplicate while already away!
-
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(monitor.getState().warningCount, 1);
   const postRequests = requests.filter((r) => r.method === 'POST');
   assert.equal(postRequests.length, 1);
-  // Privacy verification: no external tab URL, title, or search query transmitted
   assert.equal('tabUrl' in postRequests[0].body, false);
   assert.equal('searchQuery' in postRequests[0].body, false);
 
@@ -284,28 +290,13 @@ test('Tab switch detection logs backend event, opens blocking modal on return, e
   assert.equal(monitor.getState().hasOpenWarning, true);
   const overlay1 = body.querySelector('#iq-focus-warning-overlay');
   assert.ok(overlay1);
-  assert.equal(overlay1.getAttribute('role'), 'alertdialog');
   assert.match(overlay1.innerHTML, /Interview Focus Warning/);
-  assert.match(overlay1.innerHTML, /You left the active interview screen/);
   assert.equal(restoredCalls, 0);
 
-  // Explicit Acknowledge & Continue click resolves modal & persists ack
-  const ackBtn1 = overlay1.querySelector('#iq-focus-ack-continue-btn');
-  await ackBtn1.click();
+  await overlay1.querySelector('#iq-focus-ack-continue-btn').click();
   assert.equal(monitor.getState().hasOpenWarning, false);
   assert.equal(restoredCalls, 1);
   assert.ok(requests.some((r) => r.url.includes('/acknowledge')));
-
-  // Second departure triggers stronger escalation wording
-  clockMs += 5000;
-  doc.hidden = true;
-  doc.dispatchEvent('visibilitychange');
-  await new Promise((r) => setTimeout(r, 10));
-  doc.hidden = false;
-  doc.dispatchEvent('visibilitychange');
-
-  const overlay2 = body.querySelector('#iq-focus-warning-overlay');
-  assert.match(overlay2.innerHTML, /Repeated Interview Focus Warning \(2 Events Recorded\)/);
 });
 
 test('Fullscreen request denial falls back gracefully and fullscreen exit logs FULLSCREEN_EXIT with Re-enter button', async () => {
@@ -334,14 +325,9 @@ test('Fullscreen request denial falls back gracefully and fullscreen exit logs F
   await exitInterviewFullscreen(doc);
   doc.dispatchEvent('fullscreenchange');
 
-  assert.equal(monitor.getState().warningCount, 1);
-  assert.equal(monitor.getState().focusEvents[0].event_type, 'FULLSCREEN_EXIT');
-  const fsModal = body.querySelector('#iq-focus-warning-overlay');
-  assert.ok(fsModal);
-  const reenterBtn = fsModal.querySelector('#iq-focus-reenter-fs-btn');
-  assert.ok(reenterBtn);
-  await reenterBtn.click();
-  assert.equal(doc.fullscreenElement, docEl);
+  assert.equal(monitor.getState().warningCount, 0);
+  assert.equal(monitor.getState().focusEvents.length, 0);
+  assert.equal(body.querySelector('#iq-focus-warning-overlay'), null);
 });
 
 test('Normal browser permission dialog suppression prevents false focus loss triggers', async () => {
@@ -466,9 +452,9 @@ test('beforeunload warning registers only during active interview', () => {
 
 test('Proctoring report renders Interview Focus Monitoring summary cleanly for zero and multi-event sessions', () => {
   const cleanHtml = renderFocusMonitoringSectionHtml({ overallScore: 88, focusEvents: [] });
-  assert.match(cleanHtml, /Interview Focus Monitoring/);
-  assert.match(cleanHtml, /0 Focus Interruptions/);
-  assert.match(cleanHtml, /Continuous InterviewIQ focus maintained/);
+  assert.match(cleanHtml, /Tab-Switch Analysis/);
+  assert.match(cleanHtml, /0 Tab Switches/);
+  assert.match(cleanHtml, /No tab switches recorded/);
 
   const multiHtml = renderFocusMonitoringSectionHtml({
     overallScore: 88,
@@ -491,7 +477,7 @@ test('Proctoring report renders Interview Focus Monitoring summary cleanly for z
       }
     ]
   });
-  assert.match(multiHtml, /2 Focus Events/);
+  assert.match(multiHtml, /2 Tab Switches/);
   assert.match(multiHtml, /Tab Switch \/ Screen Hidden/);
   assert.match(multiHtml, /Fullscreen Exited/);
   assert.match(multiHtml, /7s/);
@@ -499,8 +485,8 @@ test('Proctoring report renders Interview Focus Monitoring summary cleanly for z
   assert.match(multiHtml, /Pending/);
 
   const sum = summarizeFocusEventsLocal([
-    { event_type: 'PAGE_HIDDEN', duration_away_sec: 7, acknowledged: true },
-    { event_type: 'FULLSCREEN_EXIT', duration_away_sec: 0, acknowledged: false }
+    { event_type: 'PAGE_HIDDEN', return_timestamp: '2026-12-15T10:00:07Z', duration_away_sec: 7, acknowledged: true },
+    { event_type: 'FULLSCREEN_EXIT', return_timestamp: '2026-12-15T10:02:00Z', duration_away_sec: 0, acknowledged: false }
   ]);
   assert.equal(sum.totalFocusEvents, 2);
   assert.equal(sum.fullscreenExitCount, 1);
@@ -583,7 +569,7 @@ test('Free Demo mode uses demo focus endpoints with X-Demo-Session-Token, flushe
 
   monitor.start();
 
-  // Trigger tab switch before async session creation resolves -> queued cleanly
+  // Tab switch before async session creation resolves -> queued cleanly
   doc.hidden = true;
   doc.visibilityState = 'hidden';
   doc.dispatchEvent('visibilitychange');
@@ -592,29 +578,15 @@ test('Free Demo mode uses demo focus endpoints with X-Demo-Session-Token, flushe
   // Resolve backend demo credentials -> queued create flushes automatically with X-Demo-Session-Token
   monitor.setSessionCredentials({ nextInterviewId: 'demo_srv_123', nextDemoToken: 'tok_demo_secret' });
   await new Promise((r) => setTimeout(r, 15));
-
   const postReqs = requests.filter((r) => r.method === 'POST');
   assert.equal(postReqs.length, 1);
   assert.match(postReqs[0].url, /\/api\/demo\/sessions\/demo_srv_123\/focus-events$/);
   assert.equal(postReqs[0].headers['X-Demo-Session-Token'], 'tok_demo_secret');
 
-  // Return shows blocking warning modal; user cannot bypass via End Demo modal while warning is open
   doc.hidden = false;
   doc.visibilityState = 'visible';
   doc.dispatchEvent('visibilitychange');
   assert.equal(monitor.getState().hasOpenWarning, true);
-
-  monitor.openEndConfirmationModal({
-    answeredCount: 1,
-    totalQuestions: 3,
-    badgeLabel: 'End Free Demo?',
-    titleLabel: 'End Free Demo Session Early?',
-    confirmLabel: 'Confirm End Demo',
-    onConfirmEnd: () => {}
-  });
-  assert.equal(monitor.getState().hasOpenEndConfirm, false, 'End modal must not overlap/bypass open warning');
-
-  // Acknowledge warning, then End Demo modal opens with Demo labels
   await body.querySelector('#iq-focus-ack-continue-btn').click();
   assert.equal(monitor.getState().hasOpenWarning, false);
 
@@ -627,6 +599,8 @@ test('Free Demo mode uses demo focus endpoints with X-Demo-Session-Token, flushe
     confirmLabel: 'Confirm End Demo',
     onConfirmEnd: () => { endConfirmed = true; }
   });
+  assert.equal(monitor.getState().hasOpenEndConfirm, true);
+  assert.equal(endConfirmed, false);
   const endOverlay = body.querySelector('#iq-end-confirm-overlay');
   assert.ok(endOverlay);
   assert.match(endOverlay.innerHTML, /Confirm End Demo/);

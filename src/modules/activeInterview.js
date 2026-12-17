@@ -7,7 +7,12 @@ import {
   renderTelemetryMetricsHTML,
   renderSpeechLangOptionsHTML,
   setSpeechWarningState,
-  setTranscriptBoxState
+  setTranscriptBoxState,
+  isMediaStreamLive,
+  describeCameraError,
+  acquireWebcamStream,
+  attachVideoStreamToElement,
+  stopAndClearMediaStream
 } from './liveInterviewUI.js';
 import {
   createFocusMonitor,
@@ -223,9 +228,14 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     ? recovery.remainingSeconds
     : (setupConfig.timerMinutes || 15) * 60;
   let videoStream = null;
+  let webcamInitPromise = null;
+  let cameraUnavailable = false;
   let avatarController = null;
   let manualAnswerBuffer = String(recovery?.manualAnswerBuffer || '');
+  let needsGestureResume = Boolean(recovery);
   let isFinishing = false;
+  let cleanedUp = false;
+  let isFocusBlocked = false;
 
   const interviewer = getInterviewer(setupConfig.persona || setupConfig.category || setupConfig.role?.id);
   const interviewerName = interviewer.name;
@@ -297,6 +307,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     initialEvents: recovery?.focusEvents || [],
     hostContainer: document.body,
     onFocusLost: () => {
+      isFocusBlocked = true;
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
       if (interviewState === 'RECORDING' && speechEngine.isListening) {
         speechWasInterruptedByFocus = true;
         speechPaused = true;
@@ -306,13 +321,30 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       }
       persistRecoverySnapshot();
     },
-    onFocusRestored: () => {
+    onFocusRestored: async () => {
+      isFocusBlocked = false;
+      if (!isFinishing && !cleanedUp && !timerInterval && remainingSeconds > 0) {
+        startTimer();
+      }
       refreshFocusStatusPill(focusMonitor.getState().warningCount);
       persistRecoverySnapshot();
       if (speechWasInterruptedByFocus && answerMode === 'auto' && !speechEngine.isListening) {
         speechWasInterruptedByFocus = false;
-        focusMonitor.suppressTemporarily(1200);
-        void startCandidateSpeech();
+        let canAutoResume = speechEngine.hasLiveAudioStream();
+        try {
+          if (!canAutoResume && typeof navigator !== 'undefined' && navigator.permissions?.query) {
+            const perm = await navigator.permissions.query({ name: 'microphone' });
+            if (perm?.state === 'granted') {
+              canAutoResume = true;
+            }
+          }
+        } catch {
+          // Safari may throw on permissions.query({ name: 'microphone' }); rely on hasLiveAudioStream()
+        }
+        if (canAutoResume) {
+          focusMonitor.suppressTemporarily(1200);
+          void startCandidateSpeech();
+        }
       } else {
         speechWasInterruptedByFocus = false;
       }
@@ -324,28 +356,75 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   });
 
   function initCameraTelemetry() {
-    videoCanvas = document.createElement('canvas');
-    videoCanvas.width = 64;
-    videoCanvas.height = 48;
-    videoCanvasCtx = videoCanvas.getContext('2d', { willReadFrequently: true });
+    if (!videoCanvas || !videoCanvasCtx) {
+      videoCanvas = document.createElement('canvas');
+      videoCanvas.width = 64;
+      videoCanvas.height = 48;
+      videoCanvasCtx = videoCanvas.getContext('2d', { willReadFrequently: true });
+    }
 
     if (telemetryInterval) clearInterval(telemetryInterval);
     telemetryInterval = setInterval(() => {
-      analyzeVideoFrame();
+      if (isFinishing) {
+        clearInterval(telemetryInterval);
+        telemetryInterval = null;
+        return;
+      }
+      void analyzeVideoFrame();
     }, 1200);
   }
 
+  function showActiveCameraFallback(err) {
+    const videoEl = container.querySelector('#active-webcam-video');
+    if (videoEl) videoEl.style.display = 'none';
+    const fallbackEl = container.querySelector('#active-webcam-fallback');
+    if (fallbackEl) {
+      fallbackEl.style.display = 'flex';
+      const { title, detail } = describeCameraError(err, typeof navigator !== 'undefined' ? navigator : undefined);
+      const titleEl = fallbackEl.querySelector('#active-webcam-fallback-title');
+      const detailEl = fallbackEl.querySelector('#active-webcam-fallback-detail');
+      if (titleEl) titleEl.textContent = title;
+      if (detailEl) detailEl.textContent = detail;
+    }
+    const videoBoxEl = container.querySelector('#active-webcam-box');
+    const noCam = faceEngine.handleNoVideoFrame();
+    renderFaceAlertOverlay(videoBoxEl, noCam);
+    updateVideoMetrics(noCam);
+  }
+
   async function analyzeVideoFrame() {
+    if (isFinishing || cleanedUp) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!videoCanvas || !videoCanvasCtx) {
+      videoCanvas = document.createElement('canvas');
+      videoCanvas.width = 64;
+      videoCanvas.height = 48;
+      videoCanvasCtx = videoCanvas.getContext('2d', { willReadFrequently: true });
+    }
     const videoEl = container.querySelector('#active-webcam-video');
     const videoBoxEl = container.querySelector('#active-webcam-box');
+    const fallbackEl = container.querySelector('#active-webcam-fallback');
+
+    if (videoStream && !isMediaStreamLive(videoStream)) {
+      stopAndClearMediaStream(videoStream, videoEl);
+      videoStream = null;
+      cameraUnavailable = true;
+      showActiveCameraFallback(new DOMException('Camera stream ended', 'NotReadableError'));
+      return;
+    }
 
     // Auto-reattach camera stream if newly rendered video element lost its srcObject
     if (videoEl && videoStream && (videoEl.srcObject !== videoStream || videoEl.paused)) {
-      videoEl.srcObject = videoStream;
-      videoEl.play().catch(() => {});
+      attachVideoStreamToElement(videoEl, videoStream, fallbackEl);
     }
 
-    if (!videoEl || !videoStream || videoEl.videoWidth === 0 || videoEl.paused) {
+    if (
+      !videoEl ||
+      !videoStream ||
+      videoEl.videoWidth === 0 ||
+      videoEl.paused ||
+      (typeof videoEl.readyState === 'number' && videoEl.readyState < 2)
+    ) {
       videoAnalysisData.cameraActive = false;
       const noVideoAnalysis = faceEngine.handleNoVideoFrame();
       renderFaceAlertOverlay(videoBoxEl, noVideoAnalysis);
@@ -413,30 +492,71 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     }, 1000);
   }
 
-  async function initWebcam() {
-    try {
-      if (!videoStream) {
-        focusMonitor.suppressTemporarily(1800);
-        videoStream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 480, height: 360, facingMode: 'user' },
-          audio: false
-        });
-        const videoEl = container.querySelector('#active-webcam-video');
-        if (videoEl) {
-          videoEl.srcObject = videoStream;
-          videoEl.play().catch(() => {});
-        }
-        initCameraTelemetry();
-      }
-    } catch (e) {
-      console.warn('Webcam permission not granted or simulated:', e);
-      const videoEl = container.querySelector('#active-webcam-video');
-      if (videoEl) videoEl.style.display = 'none';
-      const fallbackEl = container.querySelector('#active-webcam-fallback');
-      if (fallbackEl) fallbackEl.style.display = 'flex';
-      const noCam = faceEngine.handleNoVideoFrame();
-      updateVideoMetrics(noCam);
+  async function initWebcam({ retry = false } = {}) {
+    const videoEl = container.querySelector('#active-webcam-video');
+    const fallbackEl = container.querySelector('#active-webcam-fallback');
+
+    if (isMediaStreamLive(videoStream)) {
+      cameraUnavailable = false;
+      attachVideoStreamToElement(videoEl, videoStream, fallbackEl, () => {
+        void analyzeVideoFrame();
+      });
+      initCameraTelemetry();
+      return videoStream;
     }
+
+    if (videoStream) {
+      stopAndClearMediaStream(videoStream, videoEl);
+      videoStream = null;
+    }
+
+    if (webcamInitPromise && !retry) {
+      return webcamInitPromise;
+    }
+
+    webcamInitPromise = (async () => {
+      try {
+        if (isFinishing || cleanedUp) return null;
+        focusMonitor.suppressTemporarily(8000);
+        const stream = await acquireWebcamStream();
+        focusMonitor.suppressTemporarily(1200);
+
+        if (isFinishing || cleanedUp) {
+          stopAndClearMediaStream(stream);
+          return null;
+        }
+
+        videoStream = stream;
+        cameraUnavailable = false;
+        const currentVideoEl = container.querySelector('#active-webcam-video');
+        const currentFallbackEl = container.querySelector('#active-webcam-fallback');
+        attachVideoStreamToElement(currentVideoEl, videoStream, currentFallbackEl, () => {
+          void analyzeVideoFrame();
+        });
+        initCameraTelemetry();
+        return videoStream;
+      } catch (e) {
+        console.warn('Webcam permission not granted or simulated:', e);
+        cameraUnavailable = true;
+        showActiveCameraFallback(e);
+        return null;
+      } finally {
+        webcamInitPromise = null;
+      }
+    })();
+
+    return webcamInitPromise;
+  }
+
+  function stopWebcam() {
+    if (telemetryInterval) {
+      clearInterval(telemetryInterval);
+      telemetryInterval = null;
+    }
+    const videoEl = container.querySelector('#active-webcam-video');
+    stopAndClearMediaStream(videoStream, videoEl);
+    videoStream = null;
+    webcamInitPromise = null;
   }
 
   function updateVideoMetrics(faceResult = {}) {
@@ -446,7 +566,32 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     metricsContainer.innerHTML = renderTelemetryMetricsHTML(faceResult);
   }
 
-  function speakCurrentQuestion() {
+  function cleanup() {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    focusMonitor.stop();
+    speechEngine.stopSpeaking();
+    speechEngine.reset();
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+    }
+    if (avatarController) avatarController.destroy();
+    stopWebcam();
+  }
+
+  async function speakCurrentQuestion() {
+    if (cleanedUp || isFinishing) return;
+    needsGestureResume = false;
+    if (speechEngine.isListening || interviewState === 'RECORDING') {
+      const paused = await speechEngine.pauseCandidateRecording();
+      if (paused?.transcript) {
+        liveTranscript = paused.transcript;
+        liveRawTranscript = paused.rawTranscript || paused.transcript;
+      }
+      speechPaused = Boolean(liveTranscript);
+    }
+    if (cleanedUp || isFinishing) return;
     interviewState = 'INTERVIEWER_SPEAKING';
     const qText = getCurrentQuestionText();
     speechEngine.setContext({
@@ -458,12 +603,14 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
     if (avatarController) {
       avatarController.speakText(qText, interviewer.id, () => {
+        if (cleanedUp || isFinishing) return;
         onInterviewerFinishedSpeaking();
       });
     }
   }
 
   function onInterviewerFinishedSpeaking() {
+    if (cleanedUp || isFinishing) return;
     if (answerMode === 'auto') {
       interviewState = 'RECORDING';
       updateUIState();
@@ -475,11 +622,10 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   }
 
   async function startCandidateSpeech() {
+    needsGestureResume = false;
     const resumingPaused = speechPaused && Boolean(liveTranscript);
     speechPaused = false;
     speechWarning = '';
-    interviewState = 'RECORDING';
-    updateUIState();
 
     if (!resumingPaused) {
       liveTranscript = '';
@@ -488,10 +634,19 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     }
 
     setSpeechWarningState(container.querySelector('#active-speech-warning'), '');
-    focusMonitor.suppressTemporarily(1800);
+    focusMonitor.suppressTemporarily(8000);
 
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
+      onStateChange: (st) => {
+        if (st === 'LISTENING') {
+          interviewState = 'RECORDING';
+          updateUIState();
+        } else if (st === 'ERROR' || st === 'UNSUPPORTED') {
+          interviewState = 'WAITING_FOR_ANSWER';
+          updateUIState();
+        }
+      },
       onTranscriptUpdate: ({ transcript, rawTranscript, fillers, pauses }) => {
         liveTranscript = transcript;
         liveRawTranscript = rawTranscript || transcript;
@@ -518,7 +673,19 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         });
       },
       onStateChange: (state) => {
-        console.log('Voice recognition state:', state);
+        if (state === 'NO_SPEECH' && interviewState === 'RECORDING' && !liveTranscript) {
+          const transcriptEl = container.querySelector('#active-transcript-box');
+          setTranscriptBoxState(
+            transcriptEl,
+            'listening',
+            '🎙️ Mic active — no speech detected yet. Speak clearly into your microphone...'
+          );
+          return;
+        }
+        if ((state === 'UNSUPPORTED' || state === 'ERROR' || state === 'PAUSED') && interviewState === 'RECORDING' && !speechEngine.isListening) {
+          interviewState = 'WAITING_FOR_ANSWER';
+          updateUIState();
+        }
       },
       onError: (message) => {
         speechWarning = message;
@@ -529,6 +696,12 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         }
       }
     });
+
+    focusMonitor.suppressTemporarily(1200);
+    if (interviewState === 'RECORDING' && !speechEngine.isListening) {
+      interviewState = 'WAITING_FOR_ANSWER';
+      updateUIState();
+    }
   }
 
   async function submitCandidateAnswer() {
@@ -620,20 +793,12 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     isFinishing = true;
 
     const focusSnapshot = focusMonitor.getState();
-    focusMonitor.stop();
     clearActiveInterviewState(currentUser?.id);
     void exitInterviewFullscreen(document);
 
     document.body.classList.remove('interview-no-scroll');
     document.documentElement.classList.remove('interview-no-scroll');
-    speechEngine.stopSpeaking();
-    speechEngine.reset();
-    if (timerInterval) clearInterval(timerInterval);
-    if (telemetryInterval) clearInterval(telemetryInterval);
-    if (avatarController) avatarController.destroy();
-    if (videoStream) {
-      videoStream.getTracks().forEach(t => t.stop());
-    }
+    cleanup();
 
     let totalScore = 0;
     let avgCorrectness = 0;
@@ -768,6 +933,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     if (actionContainer) {
       if (interviewState === 'WAITING_FOR_ANSWER') {
         actionContainer.innerHTML = `
+          ${needsGestureResume ? `
+            <button type="button" id="active-resume-audio-btn" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.75rem 1.25rem; font-weight: 600;">
+              🔊 Hear Question
+            </button>
+          ` : ''}
           <button type="button" id="start-recording-btn" class="btn btn-primary" style="box-shadow: 0 0 20px rgba(99,102,241,0.35); display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.75rem 1.6rem; font-weight: 700;">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
@@ -779,6 +949,12 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
             ⌨️ Submit Typed Answer
           </button>
         `;
+        const resumeAudioBtn = container.querySelector('#active-resume-audio-btn');
+        if (resumeAudioBtn) {
+          resumeAudioBtn.addEventListener('click', () => {
+            void speakCurrentQuestion();
+          });
+        }
         const startRec = container.querySelector('#start-recording-btn');
         if (startRec) startRec.addEventListener('click', startCandidateSpeech);
         const submitText = container.querySelector('#submit-manual-text-btn');
@@ -940,9 +1116,13 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
               <!-- LEFT: Candidate Live Video (Vertical) -->
               <div id="active-webcam-box" style="width: 100%; height: 100%; min-height: 140px; background: #000; border-radius: var(--radius-sm); overflow: hidden; position: relative; border: 1px solid var(--border-subtle); transition: border-color 0.3s, box-shadow 0.3s;">
                 <video id="active-webcam-video" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1);"></video>
-                <div id="active-webcam-fallback" style="display: none; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; color: var(--text-muted); background: #0a0f1e;">
-                  <div style="font-size: 1.8rem; margin-bottom: 0.2rem;">📷</div>
-                  <span style="font-size: 0.68rem;">Camera Connected</span>
+                <div id="active-webcam-fallback" style="display: none; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0.65rem; gap: 0.35rem; color: var(--text-muted); background: #0a0f1e;">
+                  <div style="font-size: 1.5rem; line-height: 1;">📷</div>
+                  <span id="active-webcam-fallback-title" style="font-size: 0.72rem; font-weight: 700; color: #f8fafc;">Camera not accessible</span>
+                  <span id="active-webcam-fallback-detail" style="font-size: 0.62rem; color: #94a3b8; line-height: 1.3;">Allow camera permission in your browser settings, then click Retry.</span>
+                  <button type="button" id="active-retry-cam-btn" class="btn btn-secondary btn-sm" style="margin-top: 0.15rem; font-size: 0.64rem; padding: 0.2rem 0.65rem;">
+                    Retry Camera
+                  </button>
                 </div>
 
                 <!-- Live Grid Overlay -->
@@ -1068,9 +1248,16 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
     // Reattach existing live webcam stream to the newly rendered video element
     const webcamVideo = container.querySelector('#active-webcam-video');
-    if (webcamVideo && videoStream) {
-      webcamVideo.srcObject = videoStream;
-      webcamVideo.play().catch(() => {});
+    const webcamFallback = container.querySelector('#active-webcam-fallback');
+    if (webcamVideo && isMediaStreamLive(videoStream)) {
+      attachVideoStreamToElement(webcamVideo, videoStream, webcamFallback);
+    }
+
+    const retryCamBtn = container.querySelector('#active-retry-cam-btn');
+    if (retryCamBtn) {
+      retryCamBtn.addEventListener('click', () => {
+        void initWebcam({ retry: true });
+      });
     }
 
     // Initialize controller for avatar audio waves
@@ -1081,7 +1268,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     const replayBtn = container.querySelector('#active-replay-btn');
     if (replayBtn) {
       replayBtn.addEventListener('click', () => {
-        speakCurrentQuestion();
+        void speakCurrentQuestion();
       });
     }
 
@@ -1160,7 +1347,13 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     }
 
     updateUIState();
-    updateVideoMetrics();
+    if (cameraUnavailable) {
+      updateVideoMetrics(faceEngine.handleNoVideoFrame());
+    } else if (isMediaStreamLive(videoStream) && faceEngine.state === 'ANALYSIS_READY') {
+      updateVideoMetrics(videoAnalysisData);
+    } else {
+      updateVideoMetrics({ state: 'INITIALIZING', faceDetected: false, facePresencePct: 0 });
+    }
   }
 
   // Initial Boot
@@ -1168,10 +1361,18 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     speechEngine.recognizedTranscript = liveTranscript;
     speechEngine.rawTranscript = liveRawTranscript || liveTranscript;
   }
+  if (recovery) {
+    interviewState = 'WAITING_FOR_ANSWER';
+  }
   focusMonitor.start();
   persistRecoverySnapshot();
   renderInterviewUI();
   startTimer();
-  initWebcam();
-  speakCurrentQuestion();
+  void initWebcam();
+  void speechEngine.ensureMicrophoneStream();
+  if (!recovery) {
+    speakCurrentQuestion();
+  }
+
+  return { cleanup, focusMonitor };
 }

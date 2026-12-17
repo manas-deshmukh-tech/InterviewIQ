@@ -1202,9 +1202,68 @@ def compute_recommended_next(topics: List[Dict[str, Any]]) -> Optional[Dict[str,
     return None
 
 
+def _analyze_interview_history(
+    interviews: Optional[List[Dict[str, Any]]],
+) -> Dict[str, Any]:
+    """Summarizes completed non-demo interviews for safe roadmap personalization."""
+    completed = []
+    for iv in interviews or []:
+        if not isinstance(iv, dict):
+            continue
+        if iv.get("is_demo") or iv.get("interview_mode") == "demo":
+            continue
+        score = iv.get("overall_score")
+        if isinstance(score, (int, float)):
+            completed.append(iv)
+
+    if not completed:
+        return {"completedCount": 0, "averageScore": None, "personalized": False, "weakKeywords": set(), "isWeakOverall": False, "isStrong": False}
+
+    avg_score = round(sum(float(iv["overall_score"]) for iv in completed) / len(completed), 1)
+    weak_keywords = set()
+    for iv in completed:
+        if float(iv["overall_score"]) < 70:
+            role_text = str(iv.get("role") or "").lower()
+            if role_text:
+                weak_keywords.update(w for w in role_text.split() if len(w) > 3)
+            for wk in iv.get("weaknesses") or []:
+                weak_keywords.update(w for w in str(wk).lower().split() if len(w) > 3)
+
+    is_weak_overall = avg_score < 70 or (len(completed) >= 2 and sum(1 for iv in completed if float(iv["overall_score"]) < 70) >= 2)
+    is_strong_overall = len(completed) >= 2 and avg_score >= 80
+
+    return {
+        "completedCount": len(completed),
+        "averageScore": avg_score,
+        "personalized": True,
+        "weakKeywords": weak_keywords,
+        "isWeakOverall": is_weak_overall,
+        "isStrong": is_strong_overall,
+    }
+
+
+def _compute_preparation_stage(
+    total_count: int,
+    completed_count: int,
+    in_progress_count: int,
+    completion_pct: int,
+) -> str:
+    """Computes human-readable preparation stage from real topic counts."""
+    if total_count == 0 or (completed_count == 0 and in_progress_count == 0):
+        return "Not Started"
+    if completion_pct >= 100:
+        return "Completed"
+    if completion_pct >= 70:
+        return "Interview Ready"
+    if completion_pct >= 30:
+        return "Building Momentum"
+    return "Getting Started"
+
+
 def build_preparation_roadmap(
     user: Dict[str, Any],
     saved_progress_rows: List[Dict[str, Any]],
+    interviews: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Combines the student's profile track/level with persisted DB topic statuses.
@@ -1232,6 +1291,7 @@ def build_preparation_roadmap(
         raw_topics = TRACK_SPECIFIC_TOPICS.get(canonical, TRACK_SPECIFIC_TOPICS["Software Developer"])
         interview_role = canonical
 
+    history_signals = _analyze_interview_history(interviews)
     formatted_pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     active_ids = set()
     for raw in raw_topics:
@@ -1249,6 +1309,23 @@ def build_preparation_roadmap(
             status_value=status_val,
             updated_at=updated_at,
         )
+        if history_signals["personalized"] and formatted["status"] != "completed":
+            topic_text = f"{formatted.get('title', '')} {formatted.get('category', '')}".lower()
+            keyword_hit = any(kw in topic_text for kw in history_signals["weakKeywords"])
+            if history_signals["isWeakOverall"] or keyword_hit:
+                formatted["priority"] = "High"
+                formatted["performanceSignal"] = "weakness"
+                formatted["improvementReason"] = (
+                    f"Prioritized based on your recent interview average ({history_signals['averageScore']}%)."
+                )
+            elif history_signals["isStrong"] and any(
+                kw in formatted["category"].lower() for kw in ("technical", "behavioral", "communication")
+            ):
+                formatted["performanceSignal"] = "strength"
+            else:
+                formatted["performanceSignal"] = "neutral"
+        else:
+            formatted["performanceSignal"] = "neutral"
         formatted_pairs.append((formatted, raw))
 
     ordered_topics = _sort_topics_for_tier(formatted_pairs, level_info["tier"])
@@ -1285,7 +1362,13 @@ def build_preparation_roadmap(
     completed_count = sum(1 for t in ordered_topics if t["status"] == "completed")
     in_progress_count = sum(1 for t in ordered_topics if t["status"] == "in_progress")
     not_started_count = sum(1 for t in ordered_topics if t["status"] == "not_started")
+    high_priority_pending_count = sum(
+        1 for t in ordered_topics if t["priority"] == "High" and t["status"] != "completed"
+    )
     completion_pct = round((completed_count / total_count) * 100) if total_count > 0 else 0
+    preparation_stage = _compute_preparation_stage(
+        total_count, completed_count, in_progress_count, completion_pct
+    )
 
     recommended_next = compute_recommended_next(ordered_topics)
 
@@ -1342,8 +1425,15 @@ def build_preparation_roadmap(
             "completedCount": completed_count,
             "inProgressCount": in_progress_count,
             "notStartedCount": not_started_count,
+            "highPriorityPendingCount": high_priority_pending_count,
             "completionPct": completion_pct,
+            "preparationStage": preparation_stage,
             "allCompleted": total_count > 0 and completed_count == total_count,
+        },
+        "interviewHistory": {
+            "completedCount": history_signals["completedCount"],
+            "averageScore": history_signals["averageScore"],
+            "personalized": history_signals["personalized"],
         },
         "recommendedNext": recommended_next,
         "categories": categories,

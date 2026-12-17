@@ -313,7 +313,10 @@ export async function completeDemoSessionBackend(demoSessionId, demoToken, {
       },
       body: JSON.stringify({ status })
     });
-    if (!res.ok) return { success: false, events: [], summary: null };
+    if (!res.ok) {
+      const terminal = res.status === 403 || res.status === 404 || res.status === 410;
+      return { success: false, terminal, status: res.status, events: [], summary: null };
+    }
     const data = await res.json();
     return {
       success: Boolean(data?.success),
@@ -340,7 +343,10 @@ export async function fetchDemoFocusEvents(demoSessionId, demoToken, {
         'X-Demo-Session-Token': demoToken
       }
     });
-    if (!res.ok) return { success: false, events: [], summary: null };
+    if (!res.ok) {
+      const terminal = res.status === 403 || res.status === 404 || res.status === 410;
+      return { success: false, terminal, status: res.status, events: [], summary: null };
+    }
     const data = await res.json();
     return {
       success: Boolean(data?.success),
@@ -359,7 +365,7 @@ function getQueueKey(userId) {
   return `${STORAGE_FOCUS_QUEUE_PREFIX}${safeId}`;
 }
 
-function readPendingQueue(userId, storage) {
+export function readPendingQueue(userId, storage = defaultGetStorage('localStorage')) {
   try {
     if (!storage || typeof storage.getItem !== 'function') return [];
     const raw = storage.getItem(getQueueKey(userId));
@@ -371,17 +377,33 @@ function readPendingQueue(userId, storage) {
   }
 }
 
-function writePendingQueue(userId, items, storage) {
+export function loadPendingFocusQueue({ userId = 'anonymous', sessionMode = 'interview', interviewId = 'guest' } = {}, storage = defaultGetStorage('localStorage')) {
+  const ownerKey = sessionMode === 'demo' ? `demo_${String(interviewId || 'guest')}` : userId;
+  return readPendingQueue(ownerKey, storage);
+}
+
+function writePendingQueue(userId, queue, storage = defaultGetStorage('localStorage')) {
   try {
     if (!storage || typeof storage.setItem !== 'function') return;
-    if (!items || items.length === 0) {
-      storage.removeItem?.(getQueueKey(userId));
-      return;
+    if (!Array.isArray(queue) || queue.length === 0) {
+      if (typeof storage.removeItem === 'function') {
+        storage.removeItem(getQueueKey(userId));
+        return;
+      }
     }
-    storage.setItem(getQueueKey(userId), JSON.stringify(items.slice(-50)));
+    storage.setItem(getQueueKey(userId), JSON.stringify(Array.isArray(queue) ? queue : []));
   } catch {
-    // ignore storage quota errors
+    // ignore storage write failures
   }
+}
+
+function isTerminalHttpStatus(status) {
+  return status === 403 || status === 404 || status === 410;
+}
+
+export function clearPendingFocusQueue({ userId = 'anonymous', sessionMode = 'interview', interviewId = 'guest' } = {}, storage = defaultGetStorage('localStorage')) {
+  const ownerKey = sessionMode === 'demo' ? `demo_${String(interviewId || 'guest')}` : userId;
+  writePendingQueue(ownerKey, [], storage);
 }
 
 function resolveHeaders(headersProvider) {
@@ -407,7 +429,10 @@ export async function fetchInterviewFocusEvents(interviewId, {
       method: 'GET',
       headers: resolveHeaders(getHeaders)
     });
-    if (!res.ok) return { success: false, events: [], summary: null };
+    if (!res.ok) {
+      const terminal = res.status === 403 || res.status === 404 || res.status === 410;
+      return { success: false, terminal, status: res.status, events: [], summary: null };
+    }
     const data = await res.json();
     return {
       success: Boolean(data?.success),
@@ -452,16 +477,27 @@ export function summarizeFocusEventsLocal(events = []) {
   const pageHiddenCount = list.filter((e) => e?.event_type === 'PAGE_HIDDEN').length;
   const fullscreenExitCount = list.filter((e) => e?.event_type === 'FULLSCREEN_EXIT').length;
   const acknowledgedCount = focusLossEvents.filter((e) => Boolean(e?.acknowledged)).length;
-  const totalDurationAwaySec = focusLossEvents.reduce((sum, e) => {
-    const dur = e?.duration_away_sec;
-    return sum + (typeof dur === 'number' && dur >= 0 ? dur : 0);
-  }, 0);
+
+  // Exclude incomplete events (missing return_timestamp) from duration calculations.
+  const completedDurations = focusLossEvents
+    .filter((e) => Boolean(e?.return_timestamp) && typeof e?.duration_away_sec === 'number' && Number.isFinite(e.duration_away_sec) && e.duration_away_sec >= 0)
+    .map((e) => e.duration_away_sec);
+
+  const totalDurationAwaySec = completedDurations.reduce((sum, dur) => sum + dur, 0);
+  const completedCount = completedDurations.length;
+  const incompleteCount = focusLossEvents.length - completedCount;
+
   return {
     totalFocusEvents: focusLossEvents.length,
     pageHiddenCount,
     fullscreenExitCount,
     acknowledgedCount,
-    totalDurationAwaySec
+    completedCount,
+    incompleteCount,
+    totalDurationAwaySec,
+    averageDurationAwaySec: completedCount > 0 ? Math.round(totalDurationAwaySec / completedCount) : null,
+    longestDurationAwaySec: completedCount > 0 ? Math.max(...completedDurations) : null,
+    shortestDurationAwaySec: completedCount > 0 ? Math.min(...completedDurations) : null
   };
 }
 
@@ -469,83 +505,104 @@ export function renderFocusMonitoringSectionHtml(report, fetchedFocus = null) {
   const events = Array.isArray(fetchedFocus?.events) && fetchedFocus.events.length > 0
     ? fetchedFocus.events
     : (Array.isArray(report?.focusEvents) ? report.focusEvents : []);
+  const localSummary = summarizeFocusEventsLocal(events);
   const summary = fetchedFocus?.summary
-    || report?.focusSummary
-    || summarizeFocusEventsLocal(events);
+    ? { ...localSummary, ...fetchedFocus.summary }
+    : (report?.focusSummary ? { ...localSummary, ...report.focusSummary } : localSummary);
   const lossEvents = events.filter(
     (e) => e?.event_type === 'PAGE_HIDDEN' || e?.event_type === 'FULLSCREEN_EXIT'
   );
   const totalCount = summary?.totalFocusEvents ?? lossEvents.length;
-  const fullscreenExits = summary?.fullscreenExitCount ?? lossEvents.filter((e) => e.event_type === 'FULLSCREEN_EXIT').length;
+  const completedCount = summary?.completedCount ?? localSummary.completedCount;
+  const incompleteCount = summary?.incompleteCount ?? localSummary.incompleteCount;
   const totalAwaySec = summary?.totalDurationAwaySec ?? 0;
+  const avgAwaySec = summary?.averageDurationAwaySec ?? localSummary.averageDurationAwaySec;
+  const longestAwaySec = summary?.longestDurationAwaySec ?? localSummary.longestDurationAwaySec;
+  const shortestAwaySec = summary?.shortestDurationAwaySec ?? localSummary.shortestDurationAwaySec;
   const isClean = totalCount === 0;
+
+  const interpretationParts = [];
+  if (isClean) {
+    interpretationParts.push('No tab switches recorded.');
+  } else {
+    interpretationParts.push(`The candidate switched away from the interview page ${totalCount} time${totalCount === 1 ? '' : 's'}.`);
+    if (completedCount > 0) {
+      interpretationParts.push(`The total recorded time away from the interview page was ${formatFocusDuration(totalAwaySec)}, with the longest recorded absence of ${formatFocusDuration(longestAwaySec)}.`);
+    }
+    if (incompleteCount > 0) {
+      interpretationParts.push(`${incompleteCount} incomplete event${incompleteCount === 1 ? ' has' : 's have'} no recorded return timestamp and ${incompleteCount === 1 ? 'is' : 'are'} excluded from duration calculations.`);
+    }
+  }
 
   return `
     <section class="glass-card iq-focus-report-card" id="focus-monitoring-report-section" aria-labelledby="focus-monitoring-heading">
       <div class="iq-focus-report-header">
         <div>
           <span class="badge ${isClean ? 'badge-emerald' : 'badge-amber'} iq-focus-report-badge">
-            Interview Focus Monitoring
+            Tab-Switch Analysis
           </span>
           <h3 id="focus-monitoring-heading" class="iq-focus-report-title">
-            Browser Visibility &amp; Fullscreen Continuity Log
+            Tab-Switch Analysis &amp; Absence Timeline
           </h3>
         </div>
         <div class="iq-focus-report-pill-row">
           <span class="badge iq-focus-stat-pill ${isClean ? 'is-clean' : 'is-warn'}" id="focus-total-events-badge">
-            ${isClean ? '✓ 0 Focus Interruptions' : `⚠️ ${totalCount} Focus Event${totalCount === 1 ? '' : 's'}`}
+            ${isClean ? '✓ 0 Tab Switches' : `⚠️ ${totalCount} Tab Switch${totalCount === 1 ? '' : 'es'}`}
           </span>
-          ${fullscreenExits > 0 ? `
-            <span class="badge iq-focus-stat-pill is-info">
-              Fullscreen Exits: ${fullscreenExits}
-            </span>
-          ` : ''}
         </div>
       </div>
 
       <div class="iq-focus-metrics-grid">
         <div class="iq-focus-metric-box">
           <div class="iq-focus-metric-value" id="focus-summary-total">${totalCount}</div>
-          <div class="iq-focus-metric-label">Total Focus-Loss Events</div>
+          <div class="iq-focus-metric-label">Total Tab Switches</div>
         </div>
         <div class="iq-focus-metric-box">
-          <div class="iq-focus-metric-value">${summary?.pageHiddenCount ?? 0}</div>
-          <div class="iq-focus-metric-label">Tab / Window Hidden</div>
+          <div class="iq-focus-metric-value">${completedCount > 0 ? formatFocusDuration(totalAwaySec) : 'Insufficient data'}</div>
+          <div class="iq-focus-metric-label">Total Time Away</div>
         </div>
         <div class="iq-focus-metric-box">
-          <div class="iq-focus-metric-value">${fullscreenExits}</div>
-          <div class="iq-focus-metric-label">Fullscreen Exits</div>
+          <div class="iq-focus-metric-value">${avgAwaySec !== null ? formatFocusDuration(avgAwaySec) : 'Insufficient data'}</div>
+          <div class="iq-focus-metric-label">Average Time Away</div>
         </div>
         <div class="iq-focus-metric-box">
-          <div class="iq-focus-metric-value">${formatFocusDuration(totalAwaySec)}</div>
-          <div class="iq-focus-metric-label">Recorded Time Away</div>
+          <div class="iq-focus-metric-value">${longestAwaySec !== null ? formatFocusDuration(longestAwaySec) : 'Insufficient data'}</div>
+          <div class="iq-focus-metric-label">Longest Time Away</div>
         </div>
+        <div class="iq-focus-metric-box">
+          <div class="iq-focus-metric-value">${shortestAwaySec !== null ? formatFocusDuration(shortestAwaySec) : 'Insufficient data'}</div>
+          <div class="iq-focus-metric-label">Shortest Time Away</div>
+        </div>
+      </div>
+
+      <div class="iq-focus-interpretation" style="margin: 0.65rem 0; font-size: 0.85rem; color: var(--text-secondary);">
+        ${escapeFocusHtml(interpretationParts.join(' '))}
       </div>
 
       ${lossEvents.length === 0 ? `
         <div class="iq-focus-empty-note" id="focus-empty-note">
-          <span>✓ Continuous InterviewIQ focus maintained throughout this round. No tab switches or fullscreen exits were recorded.</span>
+          <span>✓ No tab switches recorded. Continuous InterviewIQ focus was maintained throughout this round.</span>
         </div>
       ` : `
         <div class="iq-focus-table-wrap">
-          <table class="iq-focus-events-table" aria-label="Recorded focus monitoring events">
+          <table class="iq-focus-events-table" aria-label="Recorded tab-switch events">
             <thead>
               <tr>
                 <th>#</th>
                 <th>Event Type</th>
-                <th>Detected At</th>
-                <th>Returned At</th>
-                <th>Duration Away</th>
+                <th>Page Hidden At</th>
+                <th>Candidate Returned At</th>
+                <th>Time Away</th>
                 <th>Acknowledgement</th>
               </tr>
             </thead>
             <tbody>
               ${lossEvents.map((ev, idx) => {
                 const ts = ev.event_timestamp ? new Date(ev.event_timestamp).toLocaleString() : 'Recorded';
-                const retTs = ev.return_timestamp ? new Date(ev.return_timestamp).toLocaleString() : '—';
+                const retTs = ev.return_timestamp ? new Date(ev.return_timestamp).toLocaleString() : 'Return not recorded.';
                 const durText = ev.return_timestamp
                   ? formatFocusDuration(ev.duration_away_sec)
-                  : 'Incomplete / No Return';
+                  : 'Incomplete';
                 const ackText = ev.acknowledged ? 'Acknowledged' : 'Pending';
                 const ackTime = ev.acknowledged && ev.acknowledged_at
                   ? new Date(ev.acknowledged_at).toLocaleTimeString()
@@ -571,7 +628,7 @@ export function renderFocusMonitoringSectionHtml(report, fetchedFocus = null) {
       `}
 
       <div class="iq-focus-report-footnote">
-        <span>ℹ️ Focus monitoring records browser visibility and InterviewIQ fullscreen transitions only. Events appear here for transparency and are not factored into your technical answer score.</span>
+        <span>ℹ️ Tab-switch analysis records page-hidden and return timestamps only. Events appear here for transparency and are not factored into your technical answer score.</span>
       </div>
     </section>
   `;
@@ -598,6 +655,7 @@ export function createFocusMonitor({
   onFocusLost = null,
   onFocusRestored = null,
   onWarningCountChange = null,
+  onSessionInvalid = null,
   setTimeoutFn = globalThis?.setTimeout?.bind(globalThis),
   clearTimeoutFn = globalThis?.clearTimeout?.bind(globalThis),
   nowFn = () => Date.now()
@@ -684,7 +742,13 @@ export function createFocusMonitor({
         headers: getScopedHeaders(),
         body: JSON.stringify({ ...payload, interviewId: String(interviewId) })
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        if (isTerminalHttpStatus(res.status)) {
+          if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: 'create' });
+          return null;
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       return data?.event || null;
     } catch {
@@ -714,7 +778,13 @@ export function createFocusMonitor({
           clientEventKey: eventRecord.client_event_key
         })
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        if (isTerminalHttpStatus(res.status)) {
+          if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: 'return' });
+          return null;
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       return data?.event || null;
     } catch {
@@ -753,7 +823,13 @@ export function createFocusMonitor({
         headers: getScopedHeaders(),
         body: JSON.stringify({ interviewId: String(interviewId) })
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        if (isTerminalHttpStatus(res.status)) {
+          if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: 'acknowledge' });
+          return null;
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       return data?.event || null;
     } catch {
@@ -780,6 +856,10 @@ export function createFocusMonitor({
             body: JSON.stringify(payloadToSend)
           });
           if (!res.ok) {
+            if (isTerminalHttpStatus(res.status)) {
+              if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: item.kind });
+              continue;
+            }
             remaining.push(item);
             continue;
           }
@@ -797,7 +877,13 @@ export function createFocusMonitor({
               clientEventKey: item.clientEventKey
             })
           });
-          if (!res.ok) remaining.push(item);
+          if (!res.ok) {
+            if (isTerminalHttpStatus(res.status)) {
+              if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: item.kind });
+              continue;
+            }
+            remaining.push(item);
+          }
         } else if (item.kind === 'acknowledge' || item.kind === 'acknowledge_by_key') {
           const id = item.eventId || resolvedIdsByKey.get(item.clientEventKey);
           if (!id) {
@@ -809,7 +895,13 @@ export function createFocusMonitor({
             headers: getScopedHeaders(),
             body: JSON.stringify({ interviewId: String(interviewId) })
           });
-          if (!res.ok) remaining.push(item);
+          if (!res.ok) {
+            if (isTerminalHttpStatus(res.status)) {
+              if (typeof onSessionInvalid === 'function') onSessionInvalid({ status: res.status, kind: item.kind });
+              continue;
+            }
+            remaining.push(item);
+          }
         }
       } catch {
         remaining.push(item);
@@ -1026,10 +1118,6 @@ export function createFocusMonitor({
     if (!active || destroyed || !documentRef) return;
     const isHidden = Boolean(documentRef.hidden || documentRef.visibilityState === 'hidden');
     if (isHidden) {
-      if (pendingBlurTimer && clearTimeoutFn) {
-        clearTimeoutFn(pendingBlurTimer);
-        pendingBlurTimer = null;
-      }
       triggerFocusIncident('PAGE_HIDDEN');
     } else {
       handleReturnFromAway();
@@ -1037,47 +1125,15 @@ export function createFocusMonitor({
   }
 
   function handleWindowBlur() {
-    if (!active || destroyed || isSuppressed()) return;
-    if (awayIncident) return;
-    if (pendingBlurTimer && clearTimeoutFn) {
-      clearTimeoutFn(pendingBlurTimer);
-    }
-    if (typeof setTimeoutFn === 'function') {
-      pendingBlurTimer = setTimeoutFn(() => {
-        pendingBlurTimer = null;
-        if (!active || destroyed || isSuppressed() || awayIncident) return;
-        const stillHidden = Boolean(documentRef?.hidden || documentRef?.visibilityState === 'hidden');
-        const hasFocusFn = typeof documentRef?.hasFocus === 'function';
-        const lostWindowFocus = stillHidden || (hasFocusFn ? !documentRef.hasFocus() : true);
-        if (lostWindowFocus) {
-          triggerFocusIncident('PAGE_HIDDEN');
-        }
-      }, BLUR_GRACE_MS);
-    }
+    // Window blur tab-switch detection removed.
   }
 
   function handleWindowFocus() {
-    if (!active || destroyed) return;
-    if (pendingBlurTimer && clearTimeoutFn) {
-      clearTimeoutFn(pendingBlurTimer);
-      pendingBlurTimer = null;
-    }
-    if (!documentRef?.hidden) {
-      handleReturnFromAway();
-    }
+    // Window focus return handler removed.
   }
 
   function handleFullscreenChange() {
-    if (!active || destroyed || !documentRef) return;
-    const currentFs = getFullscreenElement(documentRef);
-    if (currentFs) {
-      wasFullscreen = true;
-      return;
-    }
-    if (wasFullscreen) {
-      wasFullscreen = false;
-      triggerFocusIncident('FULLSCREEN_EXIT');
-    }
+    // Fullscreen-exit monitoring removed.
   }
 
   function handleBeforeUnload(event) {
@@ -1094,12 +1150,8 @@ export function createFocusMonitor({
 
     if (documentRef?.addEventListener) {
       documentRef.addEventListener('visibilitychange', handleVisibilityChange);
-      documentRef.addEventListener('fullscreenchange', handleFullscreenChange);
-      documentRef.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     }
     if (windowRef?.addEventListener) {
-      windowRef.addEventListener('blur', handleWindowBlur);
-      windowRef.addEventListener('focus', handleWindowFocus);
       windowRef.addEventListener('beforeunload', handleBeforeUnload);
       windowRef.addEventListener('online', flushPendingOperations);
     }
@@ -1119,12 +1171,8 @@ export function createFocusMonitor({
     }
     if (documentRef?.removeEventListener) {
       documentRef.removeEventListener('visibilitychange', handleVisibilityChange);
-      documentRef.removeEventListener('fullscreenchange', handleFullscreenChange);
-      documentRef.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
     }
     if (windowRef?.removeEventListener) {
-      windowRef.removeEventListener('blur', handleWindowBlur);
-      windowRef.removeEventListener('focus', handleWindowFocus);
       windowRef.removeEventListener('beforeunload', handleBeforeUnload);
       windowRef.removeEventListener('online', flushPendingOperations);
     }

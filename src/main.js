@@ -1,4 +1,4 @@
-import { authState, syncWithPythonBackend } from './modules/auth.js';
+import { authState, syncWithPythonBackend, STORAGE_AUTH_TOKEN, interviewStore } from './modules/auth.js';
 import { renderAuthModal } from './modules/authModal.js';
 import { renderEditProfileModal } from './modules/editProfileModal.js';
 import { renderInterviewSetup } from './modules/interviewSetup.js';
@@ -8,8 +8,14 @@ import { renderCandidateDashboard } from './modules/candidateDashboard.js';
 import { renderMentorDashboard, renderAdminDashboard } from './modules/roleDashboards.js';
 import { renderDemoInterview } from './modules/demoInterview.js';
 import { renderAppLayout } from './modules/appLayout.js';
-import { interviewStore } from './modules/auth.js';
 import { clearDashboardAnalyticsCache } from './modules/dashboardData.js';
+import {
+  saveActiveReportRef,
+  loadActiveReportRef,
+  clearActiveReportRef,
+  createViewCleanupController,
+  reconcileStartupAuthState
+} from './modules/appLifecycle.js';
 import {
   loadActiveInterviewState,
   clearActiveInterviewState,
@@ -35,11 +41,24 @@ const initialDemoRecovery = (!initialRecovery.found)
   ? loadActiveDemoState()
   : { found: false, corrupt: false, state: null, error: null };
 
+const initialReportRef = (initialUser && !initialRecovery.found && !initialDemoRecovery.found)
+  ? loadActiveReportRef(initialUser.id)
+  : null;
+
+const initialCachedReport = initialReportRef
+  ? interviewStore.getAll().find(
+      (inv) => String(inv.id) === String(initialReportRef.interviewId)
+        && (!inv.userId || String(inv.userId) === String(initialUser.id))
+    ) || null
+  : null;
+
 const state = {
   currentUser: initialUser,
   currentView: initialRecovery.found
     ? 'active_interview'
-    : (initialDemoRecovery.found ? 'demo' : (initialUser ? 'dashboard' : 'landing')), // 'landing' | 'demo' | 'dashboard' | 'setup' | 'active_interview' | 'feedback_report'
+    : (initialDemoRecovery.found
+      ? 'demo'
+      : (initialCachedReport ? 'feedback_report' : (initialUser ? 'dashboard' : 'landing'))), // 'landing' | 'demo' | 'dashboard' | 'setup' | 'active_interview' | 'feedback_report'
   activeNavTab: 'dashboard', // 'dashboard' | 'start_interview' | 'my_interviews' | 'practice_learn' | 'my_progress'
   activeSetupConfig: initialRecovery.found
     ? {
@@ -48,7 +67,7 @@ const state = {
         _recoveryState: initialRecovery.state
       }
     : null,
-  activeReport: null,
+  activeReport: initialCachedReport,
   isDemoActive: Boolean(initialDemoRecovery.found),
   demoRecoveryState: initialDemoRecovery.found ? initialDemoRecovery.state : null,
   recoveryError: (initialRecovery.corrupt ? initialRecovery.error : null)
@@ -89,8 +108,9 @@ const appContainer = document.getElementById('app');
 const userSection = document.getElementById('header-user-section');
 const brandLink = document.getElementById('brand-link');
 
-// Module-level cleanup hook for landing page simulation & observers
-let activeLandingCleanup = null;
+// Module-level cleanup hook for active top-level view & header menu listener
+const viewCleanup = createViewCleanupController();
+let headerMenuOutsideClickHandler = null;
 
 // Theme Management
 const STORAGE_THEME = 'ai_interview_theme';
@@ -117,6 +137,10 @@ function updateHeader() {
 
   const user = state.currentUser;
   if (!user) {
+    if (headerMenuOutsideClickHandler) {
+      document.removeEventListener('click', headerMenuOutsideClickHandler);
+      headerMenuOutsideClickHandler = null;
+    }
     userSection.innerHTML = `
       <button type="button" class="btn-theme-toggle" id="btn-theme-toggle" title="Switch to ${isLight ? 'Dark' : 'Light'} Mode">
         ${themeIcon}
@@ -199,12 +223,17 @@ function updateHeader() {
       menuToggle.setAttribute('aria-expanded', !isVisible);
     });
 
-    document.addEventListener('click', (e) => {
+    if (headerMenuOutsideClickHandler) {
+      document.removeEventListener('click', headerMenuOutsideClickHandler);
+      headerMenuOutsideClickHandler = null;
+    }
+    headerMenuOutsideClickHandler = (e) => {
       if (!userSection.contains(e.target)) {
         dropdownMenu.style.display = 'none';
         menuToggle.setAttribute('aria-expanded', 'false');
       }
-    });
+    };
+    document.addEventListener('click', headerMenuOutsideClickHandler);
   }
 
   if (editProfileBtn) {
@@ -493,11 +522,8 @@ function initLandingController(container) {
 export function renderApp() {
   updateHeader();
 
-  // Clean up any existing landing timers/observers before switching views
-  if (typeof activeLandingCleanup === 'function') {
-    activeLandingCleanup();
-    activeLandingCleanup = null;
-  }
+  // Clean up any existing active view (landing timers, webcam/speech/focusMonitor, shell listeners)
+  viewCleanup.run();
 
   const isLanding = (!state.currentUser && state.currentView !== 'demo') || state.currentView === 'landing';
   if (isLanding) {
@@ -868,7 +894,7 @@ export function renderApp() {
     }
 
     // Initialize the live demo simulation & scroll observer
-    activeLandingCleanup = initLandingController(appContainer);
+    viewCleanup.set(initLandingController(appContainer));
 
     return;
   }
@@ -877,7 +903,7 @@ export function renderApp() {
   if (state.currentView === 'demo') {
     document.body.classList.remove('landing-no-scroll', 'logged-in-app');
     document.documentElement.classList.remove('landing-no-scroll', 'logged-in-app');
-    renderDemoInterview(
+    const demoSession = renderDemoInterview(
       appContainer,
       // onSignUp: open the signup modal
       () => {
@@ -916,6 +942,7 @@ export function renderApp() {
         }
       }
     );
+    viewCleanup.set(demoSession);
     return;
   }
 
@@ -926,7 +953,7 @@ export function renderApp() {
     document.body.classList.remove('landing-no-scroll', 'interview-no-scroll');
     document.documentElement.classList.remove('landing-no-scroll', 'interview-no-scroll');
 
-    renderAppLayout(appContainer, {
+    const shellHandle = renderAppLayout(appContainer, {
       currentUser: state.currentUser,
       activeTab: state.activeNavTab || 'dashboard',
       currentTheme: currentTheme,
@@ -935,6 +962,7 @@ export function renderApp() {
         state.activeNavTab = newTab;
       },
       onStartActiveInterview: (setupConfig) => {
+        clearActiveReportRef();
         state.activeSetupConfig = setupConfig;
         state.currentView = 'active_interview';
         try {
@@ -944,11 +972,13 @@ export function renderApp() {
       },
       onViewReport: (inv) => {
         state.activeReport = inv;
+        saveActiveReportRef(inv?.id, state.currentUser?.id);
         state.currentView = 'feedback_report';
         renderApp();
       },
       onSignOut: () => {
         clearActiveInterviewState(state.currentUser?.id);
+        clearActiveReportRef();
         authState.logout();
         state.currentUser = null;
         state.activeReport = null;
@@ -968,6 +998,7 @@ export function renderApp() {
         renderApp();
       }
     });
+    viewCleanup.set(shellHandle);
     if (state.recoveryError) {
       const msg = state.recoveryError;
       state.recoveryError = null;
@@ -977,7 +1008,7 @@ export function renderApp() {
   } else if (state.currentView === 'active_interview') {
     document.body.classList.remove('logged-in-app');
     document.documentElement.classList.remove('logged-in-app');
-    renderActiveInterview(
+    const activeHandle = renderActiveInterview(
       appContainer,
       state.activeSetupConfig,
       state.currentUser,
@@ -988,11 +1019,19 @@ export function renderApp() {
         const saved = interviewStore.saveInterview(finalReport);
         state.activeSetupConfig = null;
         state.activeReport = saved;
+        saveActiveReportRef(saved?.id, state.currentUser?.id);
         state.currentView = 'feedback_report';
         renderApp();
       }
     );
+    viewCleanup.set(activeHandle);
   } else if (state.currentView === 'feedback_report') {
+    if (!state.activeReport) {
+      clearActiveReportRef();
+      state.currentView = state.currentUser ? 'dashboard' : 'landing';
+      renderApp();
+      return;
+    }
     document.body.classList.remove('logged-in-app');
     document.documentElement.classList.remove('logged-in-app');
     renderFeedbackReport(
@@ -1000,6 +1039,7 @@ export function renderApp() {
       state.activeReport,
       () => {
         clearDashboardAnalyticsCache(state.currentUser?.id);
+        clearActiveReportRef();
         state.activeReport = null;
         state.activeSetupConfig = null;
         state.currentView = state.currentUser ? 'dashboard' : 'landing';
@@ -1007,6 +1047,7 @@ export function renderApp() {
         renderApp();
       },
       (retryConfig) => {
+        clearActiveReportRef();
         state.activeSetupConfig = retryConfig;
         state.activeNavTab = 'start_interview';
         state.currentView = 'dashboard';
@@ -1026,6 +1067,7 @@ brandLink.addEventListener('click', (e) => {
     showActiveInterviewNavBlockedNotice('Navigation is locked during an active interview or demo. Use End Interview / End Demo to finish or leave.');
     return;
   }
+  clearActiveReportRef();
   document.body.classList.remove('interview-no-scroll', 'logged-in-app');
   document.documentElement.classList.remove('interview-no-scroll', 'logged-in-app');
   state.currentView = state.currentUser ? 'dashboard' : 'landing';
@@ -1056,13 +1098,31 @@ if (state.recoveryError && !state.currentUser && state.currentView === 'landing'
   showActiveInterviewNavBlockedNotice(`Previous session could not be restored: ${msg}`);
 }
 
-// Sync logged-in user profile from MySQL on startup
-if (state.currentUser) {
-  syncWithPythonBackend().then(() => {
-    const refreshed = authState.getCurrentUser();
-    if (refreshed) {
-      state.currentUser = refreshed;
+// Sync logged-in user profile from MySQL once on startup and reconcile invalidated sessions
+const hasStoredAuthToken = Boolean(localStorage.getItem(STORAGE_AUTH_TOKEN));
+if (state.currentUser || hasStoredAuthToken) {
+  reconcileStartupAuthState({
+    state,
+    syncFn: syncWithPythonBackend,
+    authState,
+    hadAuthSession: Boolean(state.currentUser || hasStoredAuthToken),
+    onExpired: () => {
+      renderApp();
+    },
+    onAuthenticated: () => {
       updateHeader();
+      if (initialReportRef && !state.activeReport && !isNavigationLocked()) {
+        interviewStore.getInterviewById(initialReportRef.interviewId).then((fetched) => {
+          if (!state.currentUser || isNavigationLocked() || state.activeReport) return;
+          if (fetched) {
+            state.activeReport = fetched;
+            state.currentView = 'feedback_report';
+            renderApp();
+          } else {
+            clearActiveReportRef();
+          }
+        }).catch(() => {});
+      }
     }
   }).catch(() => {});
 }

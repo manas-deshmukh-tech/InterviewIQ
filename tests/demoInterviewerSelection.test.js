@@ -216,8 +216,8 @@ test('▶ InterviewIQ — Try Free Demo Random Interviewer Selection Suite', asy
 
       session = renderDemoInterview(container, () => {}, () => {}, { randomFn });
       assert.equal(randomCalls, 1, 'Random selection must happen once when initializing session');
-      assert.equal(session.interviewer.name, 'Priya Sharma');
-      assert.ok(container.innerHTML.includes('Priya Sharma'));
+      assert.equal(session.interviewer.name, 'Priya Sharma (AI Bot)');
+      assert.ok(container.innerHTML.includes('Priya Sharma (AI Bot)'));
       assert.ok(container.innerHTML.includes('/interviewers/priya_sharma.jpg'));
       assert.ok(container.innerHTML.includes('She will ask you 3 foundational interview questions'));
       assert.ok(container.innerHTML.includes('demo-start-btn'));
@@ -227,7 +227,7 @@ test('▶ InterviewIQ — Try Free Demo Random Interviewer Selection Suite', asy
       container.querySelector('#demo-start-btn').click();
       assert.equal(session.phase, 'interview');
       assert.equal(randomCalls, 1, 'Starting interview from intro must not re-randomize interviewer');
-      assert.ok(container.innerHTML.includes('Priya Sharma'));
+      assert.ok(container.innerHTML.includes('Priya Sharma (AI Bot)'));
       assert.ok(container.innerHTML.includes('/interviewers/priya_sharma.jpg'));
       assert.ok(container.innerHTML.includes('Question 1 of 3'));
       assert.ok(container.innerHTML.includes('demo-transcript-box'));
@@ -237,23 +237,23 @@ test('▶ InterviewIQ — Try Free Demo Random Interviewer Selection Suite', asy
       container.querySelector('#demo-replay-btn').click();
       assert.equal(randomCalls, 1);
       assert.ok(env.spokenUtterances.length >= 1);
-      assert.ok(env.spokenUtterances[0].text.includes('Priya Sharma'));
+      assert.ok(env.spokenUtterances[0].text.includes('Priya Sharma (AI Bot)'));
 
       // Resuming on Q2 retains Priya Sharma cleanly
       const q2Session = renderDemoInterview(container, () => {}, () => {}, {
         existingSession: { ...session, phase: 'interview', currentQIndex: 1 },
         randomFn: () => 0.85 // Would pick Dr. Kavita Sen if re-randomized
       });
-      assert.equal(q2Session.interviewer.name, 'Priya Sharma');
+      assert.equal(q2Session.interviewer.name, 'Priya Sharma (AI Bot)');
       assert.ok(container.innerHTML.includes('Question 2 of 3'));
-      assert.ok(container.innerHTML.includes('Priya Sharma'));
+      assert.ok(container.innerHTML.includes('Priya Sharma (AI Bot)'));
 
       // Resuming into report phase renders Priya Sharma as evaluator
       renderDemoInterview(container, () => {}, () => {}, {
         existingSession: { ...session, phase: 'report', roundAnswers: [] },
         randomFn: () => 0.85
       });
-      assert.ok(container.innerHTML.includes('Evaluated by <strong style="color: #38bdf8;">Priya Sharma</strong>'));
+      assert.ok(container.innerHTML.includes('Evaluated by <strong style="color: #38bdf8;">Priya Sharma (AI Bot)</strong>'));
       assert.equal(randomCalls, 1, 'Transitioning across phases must never re-run random selection');
     } finally {
       session?.cleanup?.();
@@ -287,30 +287,30 @@ test('▶ InterviewIQ — Try Free Demo Random Interviewer Selection Suite', asy
     });
 
     assert.equal(resumed.interviewer.id, 'ananya');
-    assert.equal(resumed.interviewer.name, 'Ananya Iyer');
+    assert.equal(resumed.interviewer.name, 'Ananya Iyer (AI Bot)');
     assert.equal(resumed.phase, 'interview');
     assert.equal(resumed.currentQIndex, 2);
   });
 
   await t.test('6. Empty, invalid, or single-item interviewer collections and edge random values are handled safely', () => {
     const emptyPicked = selectRandomDemoInterviewer([], () => 0.5);
-    assert.equal(emptyPicked.name, 'Vikram Malhotra');
+    assert.equal(emptyPicked.name, 'Vikram Malhotra (AI Bot)');
     assert.equal(emptyPicked.avatarImage, '/interviewers/vikram_malhotra.jpg');
 
     const nullPicked = selectRandomDemoInterviewer(null, () => 0.5);
-    assert.equal(nullPicked.name, 'Vikram Malhotra');
+    assert.equal(nullPicked.name, 'Vikram Malhotra (AI Bot)');
 
     const invalidEntriesPicked = selectRandomDemoInterviewer(
       [null, {}, { name: 'Missing Image' }, { avatarImage: '/x.jpg' }],
       () => 0.5
     );
-    assert.equal(invalidEntriesPicked.name, 'Vikram Malhotra');
+    assert.equal(invalidEntriesPicked.name, 'Vikram Malhotra (AI Bot)');
 
     const singleEntryPicked = selectRandomDemoInterviewer(
-      [{ id: 'priya', name: 'Priya Sharma', title: 'Lead AI Architect', avatarImage: '/interviewers/priya_sharma.jpg' }],
+      [{ id: 'priya', name: 'Priya Sharma (AI Bot)', title: 'Lead AI Architect', avatarImage: '/interviewers/priya_sharma.jpg' }],
       () => 0.99
     );
-    assert.equal(singleEntryPicked.name, 'Priya Sharma');
+    assert.equal(singleEntryPicked.name, 'Priya Sharma (AI Bot)');
 
     const boundaryNaN = selectRandomDemoInterviewer(INTERVIEWERS, () => Number.NaN);
     assert.equal(boundaryNaN.id, INTERVIEWERS[0].id);
@@ -320,8 +320,8 @@ test('▶ InterviewIQ — Try Free Demo Random Interviewer Selection Suite', asy
   });
 
   await t.test('8. Normal authenticated interview role-to-interviewer assignment remains unaffected', () => {
-    assert.equal(getInterviewerForRole('software_developer').name, 'Vikram Malhotra');
-    assert.equal(getInterviewerForRole('hr_interview').name, 'Ananya Iyer');
-    assert.equal(getInterviewerForRole('aiml_engineer').name, 'Priya Sharma');
+    assert.equal(getInterviewerForRole('software_developer').name, 'Vikram Malhotra (AI Bot)');
+    assert.equal(getInterviewerForRole('hr_interview').name, 'Ananya Iyer (AI Bot)');
+    assert.equal(getInterviewerForRole('aiml_engineer').name, 'Priya Sharma (AI Bot)');
   });
 });
