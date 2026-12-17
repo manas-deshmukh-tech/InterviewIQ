@@ -44,6 +44,8 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
   let selectedMode = 'practice';
   let selectedPersona = 'vikram';
   let questionSource = 'builtin'; // 'builtin' | 'resume' | 'custom'
+  let isAnalyzingResume = false;
+  let resumeError = null;
   let timerMinutes = 15;
   let saveRecording = true;
   let assignedProject = 'Core Application Platform';
@@ -537,10 +539,16 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
                 <div class="resume-project-hook-projects">
                   <strong>Projects:</strong> ${escapeHtml(parsedResumeData.projects.join(', ') || 'Identified')}
                 </div>
+                ${parsedResumeData.detectedTrack ? `
+                  <div style="font-size: 0.8rem; margin-bottom: 0.5rem; color: var(--text-secondary);">
+                    <strong>Detected Track:</strong> ${escapeHtml(parsedResumeData.detectedTrack.matched ? parsedResumeData.detectedTrack.roleTitle : 'Resume-Based Interview (General Fresher fallback)')}
+                  </div>
+                ` : ''}
                 <span class="badge badge-purple" style="font-size: 0.72rem;">${parsedResumeData.generatedQuestions.length} Personalized Project Defense Questions Attached</span>
               </div>
             ` : ''}
           </div>
+          ${resumeError ? `<div id="resume-upload-error" role="alert" style="margin-top: 0.85rem; padding: 0.65rem 0.9rem; border-radius: var(--radius-sm); background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35); color: #ef4444; font-size: 0.84rem; font-weight: 600;">${escapeHtml(resumeError)}</div>` : ''}
         </div>
 
         <!-- Step 1 Bottom Action Bar -->
@@ -553,8 +561,8 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             </div>
           </div>
 
-          <button type="button" id="step1-next-btn" class="btn btn-primary btn-lg" style="padding: 0.85rem 2rem; font-weight: 800; border-radius: 9999px; display: inline-flex; align-items: center; gap: 0.6rem; box-shadow: 0 0 25px rgba(99,102,241,0.4);">
-            <span>Continue to Seniority &amp; Duration</span>
+          <button type="button" id="step1-next-btn" class="btn btn-primary btn-lg" ${isAnalyzingResume ? 'disabled' : ''} style="padding: 0.85rem 2rem; font-weight: 800; border-radius: 9999px; display: inline-flex; align-items: center; gap: 0.6rem; box-shadow: 0 0 25px rgba(99,102,241,0.4);">
+            <span>${isAnalyzingResume ? 'Analysing your resume...' : 'Continue to Seniority &amp; Duration'}</span>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
           </button>
         </div>
@@ -1010,6 +1018,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
     const step1NextBtn = container.querySelector('#step1-next-btn');
     if (step1NextBtn) {
       step1NextBtn.addEventListener('click', () => {
+        if (isAnalyzingResume) return;
         currentStep = 2;
         render();
       });
@@ -1168,44 +1177,67 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
   }
 
   async function handleResumeFile(file) {
+    if (isAnalyzingResume) return;
+    isAnalyzingResume = true;
+    resumeError = null;
     const dropZone = container.querySelector('#resume-drop-zone');
+    const nextBtn = container.querySelector('#step1-next-btn');
+    if (nextBtn) {
+      nextBtn.disabled = true;
+      const span = nextBtn.querySelector('span');
+      if (span) span.textContent = 'Analysing your resume...';
+    }
     if (dropZone) {
-      dropZone.innerHTML = `<div class="resume-drop-zone-parsing">Parsing & extracting skills from ${escapeHtml(file.name)}...</div>`;
+      dropZone.innerHTML = `<div class="resume-drop-zone-parsing">Analysing your resume (${escapeHtml(file.name)})...</div>`;
     }
-    parsedResumeData = await parseResumeFile(file);
-    if (parsedResumeData.projects[0]) {
-      assignedProject = parsedResumeData.projects[0];
-    }
-
-    // Connect to AI question generation endpoint for resume projects
     try {
-      const selectedRole = getSelectedRole();
-      const res = await fetch(`${API_BASE}/ai/generate-questions`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          role: selectedRole.title,
-          level: selectedLevel,
-          category: selectedRole.categoryKey,
-          resumeText: `${parsedResumeData.rawText || ''}\nSkills: ${(parsedResumeData.skills || []).join(', ')}\nProjects: ${(parsedResumeData.projects || []).join(', ')}`,
-          count: 3
-        })
-      });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && json.questions?.length) {
-          parsedResumeData.generatedQuestions = [
-            ...json.questions,
-            ...parsedResumeData.generatedQuestions
-          ];
+      parsedResumeData = await parseResumeFile(file);
+      if (parsedResumeData.projects[0]) {
+        assignedProject = parsedResumeData.projects[0];
+      }
+      if (parsedResumeData.detectedTrack?.roleTitle) {
+        const matchedRole = INTERVIEW_ROLES.find((r) => r.title.toLowerCase() === parsedResumeData.detectedTrack.roleTitle.toLowerCase());
+        if (matchedRole) {
+          selectedRoleId = matchedRole.id;
+          activeRoleFilter = matchedRole.group || activeRoleFilter;
         }
       }
-    } catch (e) {
-      // Local parsed questions remain intact
-    }
 
-    questionSource = 'resume';
-    render();
+      // Connect to AI question generation endpoint for resume projects
+      try {
+        const selectedRole = getSelectedRole();
+        const res = await fetch(`${API_BASE}/ai/generate-questions`, {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            role: selectedRole.title,
+            level: selectedLevel,
+            category: selectedRole.categoryKey,
+            resumeText: `${parsedResumeData.rawText || ''}\nSkills: ${(parsedResumeData.skills || []).join(', ')}\nProjects: ${(parsedResumeData.projects || []).join(', ')}`,
+            count: 3
+          })
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && json.questions?.length) {
+            parsedResumeData.generatedQuestions = [
+              ...json.questions,
+              ...parsedResumeData.generatedQuestions
+            ];
+          }
+        }
+      } catch (e) {
+        // Local parsed questions remain intact
+      }
+
+      questionSource = 'resume';
+    } catch (err) {
+      parsedResumeData = null;
+      resumeError = err?.message || 'Unable to parse this resume file. Please upload a valid text-based PDF or DOCX.';
+    } finally {
+      isAnalyzingResume = false;
+      render();
+    }
   }
 
   render();
