@@ -3649,7 +3649,7 @@ export const INTERVIEWERS = [
   {
     id: 'vikram',
     aliasId: 'hiring_mgr',
-    name: 'Vikram Malhotra',
+    name: 'Vikram Malhotra (AI Bot)',
     gender: 'male',
     title: 'Executive Director & Systems Architect',
     tone: 'Strategic, authoritative, evaluates architecture scalability, distributed systems, and technical depth.',
@@ -3669,7 +3669,7 @@ export const INTERVIEWERS = [
   {
     id: 'priya',
     aliasId: 'collaborative',
-    name: 'Priya Sharma',
+    name: 'Priya Sharma (AI Bot)',
     gender: 'female',
     title: 'Lead AI & Systems Architect',
     tone: 'Insightful, collaborative, probes into algorithms, modeling trade-offs, and practical execution.',
@@ -3689,7 +3689,7 @@ export const INTERVIEWERS = [
   {
     id: 'rohan',
     aliasId: 'peer',
-    name: 'Rohan Mehta',
+    name: 'Rohan Mehta (AI Bot)',
     gender: 'male',
     title: 'Senior Staff Engineer (Full-Stack)',
     tone: 'Dynamic, hands-on, explores end-to-end web workflows, coding trade-offs, and modern tooling.',
@@ -3709,7 +3709,7 @@ export const INTERVIEWERS = [
   {
     id: 'ananya',
     aliasId: 'hr_partner',
-    name: 'Ananya Iyer',
+    name: 'Ananya Iyer (AI Bot)',
     gender: 'female',
     title: 'Director of People Operations & Culture',
     tone: 'Empathetic, structured, assesses communication clarity, team dynamics, and behavioral resilience.',
@@ -3729,7 +3729,7 @@ export const INTERVIEWERS = [
   {
     id: 'kavita',
     aliasId: 'strict',
-    name: 'Dr. Kavita Sen',
+    name: 'Kavita Sen (AI Bot)',
     gender: 'female',
     title: 'Senior Bar Raiser & VP of Strategy',
     tone: 'Rigorous, demanding, analyzes business requirements, edge cases, and high-stakes problem solving.',

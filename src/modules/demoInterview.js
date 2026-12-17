@@ -59,7 +59,7 @@ const DEMO_QUESTIONS = [
 // Safe default interviewer profile if the configured collection is empty or invalid
 const FALLBACK_DEMO_INTERVIEWER = {
   id: 'vikram',
-  name: 'Vikram Malhotra',
+  name: 'Vikram Malhotra (AI Bot)',
   title: 'Executive Hiring Director',
   gender: 'male',
   company: 'InterviewIQ',
