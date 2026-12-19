@@ -227,11 +227,28 @@ class UnifiedConnection:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        if exc_type:
-            self.rollback()
-        else:
-            self.commit()
-        self.close()
+        op_failed = exc_type is not None
+        try:
+            if exc_type:
+                try:
+                    self.rollback()
+                except Exception:
+                    pass
+            else:
+                self.commit()
+        except Exception:
+            op_failed = True
+            try:
+                self.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                self.close()
+            except Exception:
+                if not op_failed:
+                    raise
 
 
 def get_connection(use_test_db: bool = False) -> UnifiedConnection:
@@ -293,7 +310,11 @@ def init_db(use_test_db: bool = False):
     Initializes database schema and default records.
     Idempotent and safe for repeated invocations.
     """
-    conn = get_connection(use_test_db=use_test_db)
+    with get_connection(use_test_db=use_test_db) as conn:
+        _init_db_body(conn)
+
+
+def _init_db_body(conn: UnifiedConnection):
     cursor = conn.cursor()
     is_mysql = conn._is_mysql
 
@@ -840,8 +861,6 @@ def init_db(use_test_db: bool = False):
         ))
         conn.commit()
 
-    conn.close()
-
 
 # ==================== User Repository Methods ====================
 
@@ -997,13 +1016,11 @@ def complete_email_change(user_id: str, new_email: str, use_test_db: bool = Fals
 
 def delete_user(user_id: str, use_test_db: bool = False):
     """Deletes a user and cascades their interview sessions and preparation progress."""
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM preparation_progress WHERE user_id = ?", (user_id,))
-    cursor.execute("DELETE FROM interview_sessions WHERE user_id = ?", (user_id,))
-    cursor.execute("DELETE FROM users WHERE id = ?", (user_id,))
-    conn.commit()
-    conn.close()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM preparation_progress WHERE user_id = ?", (user_id,))
+        cursor.execute("DELETE FROM interview_sessions WHERE user_id = ?", (user_id,))
+        cursor.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
 
 # ==================== Interview Sessions Repository ====================
@@ -1211,8 +1228,6 @@ def record_question_history(
     if not questions:
         return
 
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
     now_iso = datetime.utcnow().isoformat()
 
     records = []
@@ -1225,18 +1240,18 @@ def record_question_history(
         entry_id = f"qh_{uuid.uuid4().hex[:16]}"
         records.append((entry_id, user_id, interview_id, qid, qtext, role, topic, cat, now_iso))
 
-    if conn._is_mysql:
-        cursor.executemany("""
-            INSERT IGNORE INTO interview_question_history (id, user_id, interview_id, question_id, question_text, role, topic, category, asked_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, records)
-    else:
-        cursor.executemany("""
-            INSERT OR IGNORE INTO interview_question_history (id, user_id, interview_id, question_id, question_text, role, topic, category, asked_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, records)
-    conn.commit()
-    conn.close()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        if conn._is_mysql:
+            cursor.executemany("""
+                INSERT IGNORE INTO interview_question_history (id, user_id, interview_id, question_id, question_text, role, topic, category, asked_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, records)
+        else:
+            cursor.executemany("""
+                INSERT OR IGNORE INTO interview_question_history (id, user_id, interview_id, question_id, question_text, role, topic, category, asked_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, records)
 
 
 def get_user_question_history_ids(
@@ -1248,24 +1263,23 @@ def get_user_question_history_ids(
     """
     Retrieves list of question IDs previously asked to this candidate (ordered from most recent).
     """
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
 
-    if role:
-        cursor.execute("""
-            SELECT question_id FROM interview_question_history
-            WHERE user_id = ? AND role = ?
-            ORDER BY asked_at DESC LIMIT ?
-        """, (user_id, role, limit))
-    else:
-        cursor.execute("""
-            SELECT question_id FROM interview_question_history
-            WHERE user_id = ?
-            ORDER BY asked_at DESC LIMIT ?
-        """, (user_id, limit))
+        if role:
+            cursor.execute("""
+                SELECT question_id FROM interview_question_history
+                WHERE user_id = ? AND role = ?
+                ORDER BY asked_at DESC LIMIT ?
+            """, (user_id, role, limit))
+        else:
+            cursor.execute("""
+                SELECT question_id FROM interview_question_history
+                WHERE user_id = ?
+                ORDER BY asked_at DESC LIMIT ?
+            """, (user_id, limit))
 
-    rows = cursor.fetchall()
-    conn.close()
+        rows = cursor.fetchall()
 
     seen = set()
     result = []
@@ -1287,15 +1301,14 @@ def get_candidate_attempts_for_role(
     """
     Retrieves chronological attempt history for a specific role (A1, A2, A3...).
     """
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT * FROM interview_attempts
-        WHERE user_id = ? AND role = ?
-        ORDER BY attempt_number ASC
-    """, (user_id, role))
-    rows = cursor.fetchall()
-    conn.close()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT * FROM interview_attempts
+            WHERE user_id = ? AND role = ?
+            ORDER BY attempt_number ASC
+        """, (user_id, role))
+        rows = cursor.fetchall()
 
     attempts = []
     for r in rows:
@@ -1340,34 +1353,32 @@ def save_interview_attempt(
     """
     Saves a formal attempt progression record (e.g. A1, A2, A3) for a candidate and role.
     """
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
 
-    # Determine next attempt number for this candidate and role
-    cursor.execute("""
-        SELECT COUNT(*) AS cnt FROM interview_attempts
-        WHERE user_id = ? AND role = ?
-    """, (user_id, role))
-    cnt_row = cursor.fetchone()
-    count_attempts = cnt_row["cnt"] if isinstance(cnt_row, dict) else cnt_row[0]
-    attempt_num = int(count_attempts) + 1
+        # Determine next attempt number for this candidate and role
+        cursor.execute("""
+            SELECT COUNT(*) AS cnt FROM interview_attempts
+            WHERE user_id = ? AND role = ?
+        """, (user_id, role))
+        cnt_row = cursor.fetchone()
+        count_attempts = cnt_row["cnt"] if isinstance(cnt_row, dict) else cnt_row[0]
+        attempt_num = int(count_attempts) + 1
 
-    attempt_id = f"att_{user_id[:8]}_{attempt_num}_{int(datetime.utcnow().timestamp())}"
-    now_iso = datetime.utcnow().isoformat()
+        attempt_id = f"att_{user_id[:8]}_{attempt_num}_{int(datetime.utcnow().timestamp())}"
+        now_iso = datetime.utcnow().isoformat()
 
-    topic_scores_json = json.dumps(topic_scores)
-    weaknesses_json = json.dumps(weaknesses)
-    recommendations_json = json.dumps(recommendations)
+        topic_scores_json = json.dumps(topic_scores)
+        weaknesses_json = json.dumps(weaknesses)
+        recommendations_json = json.dumps(recommendations)
 
-    cursor.execute("""
-        INSERT INTO interview_attempts (id, user_id, role, attempt_number, interview_id, overall_score, topic_scores_json, weaknesses_json, recommendations_json, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        attempt_id, user_id, role, attempt_num, interview_id, int(overall_score),
-        topic_scores_json, weaknesses_json, recommendations_json, status, now_iso
-    ))
-    conn.commit()
-    conn.close()
+        cursor.execute("""
+            INSERT INTO interview_attempts (id, user_id, role, attempt_number, interview_id, overall_score, topic_scores_json, weaknesses_json, recommendations_json, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            attempt_id, user_id, role, attempt_num, interview_id, int(overall_score),
+            topic_scores_json, weaknesses_json, recommendations_json, status, now_iso
+        ))
 
     return {
         "id": attempt_id,
@@ -1389,16 +1400,15 @@ def save_interview_attempt(
 
 def get_preparation_progress(user_id: str, use_test_db: bool = False) -> List[Dict[str, Any]]:
     """Fetches all saved topic progress rows strictly for the given user_id."""
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT id, user_id, topic_id, status, track_snapshot, level_snapshot, updated_at
-        FROM preparation_progress
-        WHERE user_id = ?
-        ORDER BY updated_at DESC
-    """, (user_id,))
-    rows = cursor.fetchall()
-    conn.close()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT id, user_id, topic_id, status, track_snapshot, level_snapshot, updated_at
+            FROM preparation_progress
+            WHERE user_id = ?
+            ORDER BY updated_at DESC
+        """, (user_id,))
+        rows = cursor.fetchall()
     return [dict(r) for r in rows]
 
 
@@ -1503,11 +1513,10 @@ def get_demo_session_verified(
     """Fetches a demo_sessions row only if demo_token matches its SHA-256 hash."""
     if not demo_session_id or not demo_token:
         return None
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM demo_sessions WHERE id = ?", (demo_session_id,))
-    row = cursor.fetchone()
-    conn.close()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM demo_sessions WHERE id = ?", (demo_session_id,))
+        row = cursor.fetchone()
     if not row:
         return None
     expected_hash = row.get("token_hash") or ""
@@ -1518,11 +1527,10 @@ def get_demo_session_verified(
 
 
 def demo_session_exists(demo_session_id: str, use_test_db: bool = False) -> bool:
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("SELECT id FROM demo_sessions WHERE id = ?", (demo_session_id,))
-    row = cursor.fetchone()
-    conn.close()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id FROM demo_sessions WHERE id = ?", (demo_session_id,))
+        row = cursor.fetchone()
     return row is not None
 
 
@@ -1632,21 +1640,18 @@ def check_interview_focus_access(
     if no record exists yet (meaning the authenticated candidate is starting a fresh active round).
     Raises PermissionError if interview_id belongs to a different user (and caller is not Admin/Mentor for reads).
     """
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("SELECT user_id FROM interview_sessions WHERE id = ?", (interview_id,))
-    sess = cursor.fetchone()
-    if sess:
-        owner_id = sess["user_id"] if isinstance(sess, dict) else sess[0]
-        conn.close()
-        return owner_id
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT user_id FROM interview_sessions WHERE id = ?", (interview_id,))
+        sess = cursor.fetchone()
+        if sess:
+            return sess["user_id"] if isinstance(sess, dict) else sess[0]
 
-    cursor.execute(
-        "SELECT DISTINCT user_id FROM interview_focus_events WHERE interview_id = ? AND session_type = 'interview' LIMIT 1",
-        (interview_id,),
-    )
-    ev_owner = cursor.fetchone()
-    conn.close()
+        cursor.execute(
+            "SELECT DISTINCT user_id FROM interview_focus_events WHERE interview_id = ? AND session_type = 'interview' LIMIT 1",
+            (interview_id,),
+        )
+        ev_owner = cursor.fetchone()
     if ev_owner:
         return ev_owner["user_id"] if isinstance(ev_owner, dict) else ev_owner[0]
     return None
@@ -1716,6 +1721,10 @@ def record_focus_event(
                 (event_id, user_id, scope_key, clean_session_type, interview_id, safe_attempt, normalized_type, clean_key, now_iso, next_seq),
             )
         except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
             cursor.execute(
                 "SELECT * FROM interview_focus_events WHERE owner_scope_key = ? AND interview_id = ? AND client_event_key = ?",
                 (scope_key, interview_id, clean_key),
@@ -1850,11 +1859,10 @@ def acknowledge_focus_event(
 
 
 def get_focus_event_by_id(event_id: str, use_test_db: bool = False) -> Optional[Dict[str, Any]]:
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM interview_focus_events WHERE id = ?", (event_id,))
-    row = cursor.fetchone()
-    conn.close()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM interview_focus_events WHERE id = ?", (event_id,))
+        row = cursor.fetchone()
     return _serialize_focus_event(row) if row else None
 
 
@@ -1865,28 +1873,27 @@ def get_focus_events_for_interview(
     use_test_db: bool = False,
 ) -> List[Dict[str, Any]]:
     """Lists focus events for a session ordered chronologically, strictly isolated by session_type."""
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    if user_id and session_type == "interview":
-        cursor.execute(
-            """
-            SELECT * FROM interview_focus_events
-            WHERE interview_id = ? AND user_id = ? AND session_type = 'interview'
-            ORDER BY event_sequence ASC, event_timestamp ASC
-            """,
-            (interview_id, user_id),
-        )
-    else:
-        cursor.execute(
-            """
-            SELECT * FROM interview_focus_events
-            WHERE interview_id = ? AND session_type = ?
-            ORDER BY event_sequence ASC, event_timestamp ASC
-            """,
-            (interview_id, session_type),
-        )
-    rows = cursor.fetchall()
-    conn.close()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        if user_id and session_type == "interview":
+            cursor.execute(
+                """
+                SELECT * FROM interview_focus_events
+                WHERE interview_id = ? AND user_id = ? AND session_type = 'interview'
+                ORDER BY event_sequence ASC, event_timestamp ASC
+                """,
+                (interview_id, user_id),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT * FROM interview_focus_events
+                WHERE interview_id = ? AND session_type = ?
+                ORDER BY event_sequence ASC, event_timestamp ASC
+                """,
+                (interview_id, session_type),
+            )
+        rows = cursor.fetchall()
     return [_serialize_focus_event(r) for r in rows]
 
 
@@ -1895,18 +1902,17 @@ def get_focus_events_grouped_by_interview(
     use_test_db: bool = False,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Batch-loads regular interview focus events for a user grouped by interview_id (never leaks demos)."""
-    conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute(
-        """
-        SELECT * FROM interview_focus_events
-        WHERE user_id = ? AND session_type = 'interview'
-        ORDER BY event_sequence ASC, event_timestamp ASC
-        """,
-        (user_id,),
-    )
-    rows = cursor.fetchall()
-    conn.close()
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT * FROM interview_focus_events
+            WHERE user_id = ? AND session_type = 'interview'
+            ORDER BY event_sequence ASC, event_timestamp ASC
+            """,
+            (user_id,),
+        )
+        rows = cursor.fetchall()
     grouped: Dict[str, List[Dict[str, Any]]] = {}
     for row in rows:
         item = _serialize_focus_event(row)

@@ -841,18 +841,17 @@ def get_student_dashboard_analytics(
     user_id = str(user["id"])
     sessions = db.list_interviews(user_id=user_id, use_test_db=use_test_db)
 
-    conn = db.get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute(
-        """
-        SELECT * FROM interview_attempts
-        WHERE user_id = ?
-        ORDER BY created_at ASC, attempt_number ASC
-        """,
-        (user_id,),
-    )
-    attempt_rows = cursor.fetchall()
-    conn.close()
+    with db.get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT * FROM interview_attempts
+            WHERE user_id = ?
+            ORDER BY created_at ASC, attempt_number ASC
+            """,
+            (user_id,),
+        )
+        attempt_rows = cursor.fetchall()
 
     attempts: List[Dict[str, Any]] = []
     for row in attempt_rows:
