@@ -1318,13 +1318,13 @@ export function renderFaceAlertOverlay(videoBoxEl, analysis) {
 
     alertBanner.innerHTML = `
       <div style="display: flex; align-items: center; gap: 0.35rem;">
-        <span style="font-size: 1rem; line-height: 1;">${analysis.dominantIcon}</span>
+        <span style="font-size: 1rem; line-height: 1;">${String(analysis.dominantIcon || '').replace(/</g, '&lt;')}</span>
         <span style="font-size: 0.72rem; font-weight: 800; color: #fff; letter-spacing: 0.02em; text-transform: uppercase;">
-          ${analysis.dominantState}
+          ${String(analysis.dominantState || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
         </span>
       </div>
       <div style="font-size: 0.6rem; color: #fee2e2; margin-top: 1px; font-weight: 500; line-height: 1.2;">
-        ${subtext}
+        ${String(subtext || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
       </div>
     `;
     statusPill.style.display = 'none';
@@ -1336,8 +1336,8 @@ export function renderFaceAlertOverlay(videoBoxEl, analysis) {
     if (analysis.faceDetected) {
       statusPill.style.display = 'flex';
       statusPill.innerHTML = `
-        <span>${analysis.dominantIcon}</span>
-        <span style="font-weight: 700; color: ${analysis.dominantColor};">${analysis.dominantState}</span>
+        <span>${String(analysis.dominantIcon || '').replace(/</g, '&lt;')}</span>
+        <span style="font-weight: 700; color: ${analysis.dominantColor};">${String(analysis.dominantState || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>
         <span style="color: #94a3b8; font-size: 0.58rem;">(${analysis.composureScore}%)</span>
       `;
       statusPill.style.borderColor = `${analysis.dominantColor}66`;

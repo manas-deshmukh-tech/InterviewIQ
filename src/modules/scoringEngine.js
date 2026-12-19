@@ -1,15 +1,24 @@
 // Real-time Evidence Extraction & Explainable Rubric Engine
 // Detects exact cited quotes, technical terminology, STAR framework alignment, and delivery evidence
-import { API_BASE } from './auth.js';
+import { API_BASE, authState } from './auth.js';
 
-export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTelemetry, baseline = null }) {
+export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTelemetry, baseline = null, demoSessionId = null, demoToken = null }) {
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 12000);
 
+    const headers = { 'Content-Type': 'application/json' };
+    const jwt = authState?.getToken?.();
+    if (jwt) {
+      headers['Authorization'] = `Bearer ${jwt}`;
+    } else if (demoSessionId && demoToken) {
+      headers['X-Demo-Session-Id'] = demoSessionId;
+      headers['X-Demo-Session-Token'] = demoToken;
+    }
+
     const res = await fetch(`${API_BASE}/evaluate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         question: questionObj?.question || '',
         answer: answerText || '',

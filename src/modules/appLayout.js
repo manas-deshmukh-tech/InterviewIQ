@@ -1,7 +1,7 @@
 import { interviewStore, authState } from './auth.js';
 import { renderInterviewSetup } from './interviewSetup.js';
 import { groupInterviewSessions, getSessionScore } from './interviewGrouping.js';
-import { renderStudentDashboard } from './dashboardAnalytics.js';
+import { renderStudentDashboard, escapeHtml } from './dashboardAnalytics.js';
 import { renderMyPreparation } from './preparation.js';
 import { mountMyProgress } from './myProgress.js';
 
@@ -258,10 +258,10 @@ export function renderAppLayout(container, {
               <!-- Profile Badge & Dropdown -->
               <div class="user-menu-wrapper" id="app-top-user-menu-wrapper">
                 <button type="button" class="user-badge-btn" id="app-top-user-menu-toggle" aria-expanded="false" aria-haspopup="true">
-                  <img src="${user.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'}" alt="${user.name || 'User'}" class="user-avatar-sm" />
+                  <img src="${escapeHtml(user.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100')}" alt="${escapeHtml(user.name || 'User')}" class="user-avatar-sm" />
                   <div style="display: flex; flex-direction: column; align-items: flex-start; text-align: left; justify-content: center;">
-                    <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-main); line-height: 1.2; white-space: nowrap;">${user.name || (user.email ? user.email.split('@')[0] : 'Candidate')}</div>
-                    <span class="role-pill ${user.role || 'Candidate'}" style="font-size: 0.63rem; font-weight: 700; padding: 0.08rem 0.42rem; letter-spacing: 0.05em; margin-top: 2px; line-height: 1.2; border-radius: 9999px;">${user.role || 'Candidate'}</span>
+                    <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-main); line-height: 1.2; white-space: nowrap;">${escapeHtml(user.name || (user.email ? user.email.split('@')[0] : 'Candidate'))}</div>
+                    <span class="role-pill ${escapeHtml(user.role || 'Candidate')}" style="font-size: 0.63rem; font-weight: 700; padding: 0.08rem 0.42rem; letter-spacing: 0.05em; margin-top: 2px; line-height: 1.2; border-radius: 9999px;">${escapeHtml(user.role || 'Candidate')}</span>
                   </div>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-left: 0.25rem; color: var(--text-muted);"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </button>
@@ -269,8 +269,8 @@ export function renderAppLayout(container, {
                 <!-- Dropdown Menu -->
                 <div class="user-dropdown-menu" id="app-top-user-dropdown-menu" style="display: none;">
                   <div class="user-dropdown-header">
-                    <div class="user-name">${user.name || (user.email ? user.email.split('@')[0] : 'Candidate')}</div>
-                    <div class="user-email">${user.email}</div>
+                    <div class="user-name">${escapeHtml(user.name || (user.email ? user.email.split('@')[0] : 'Candidate'))}</div>
+                    <div class="user-email">${escapeHtml(user.email)}</div>
                   </div>
                   <button type="button" class="dropdown-item" id="app-top-btn-edit-profile">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
@@ -387,14 +387,14 @@ export function renderAppLayout(container, {
                       return `
                         <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.15s;" onmouseover="this.style.background='rgba(255,255,255,0.02)'" onmouseout="this.style.background='transparent'">
                           <td style="padding: 0.85rem 0.6rem;">
-                            <strong style="color: var(--text-main); display: block; font-size: 0.92rem;">${series.title}</strong>
-                            <span style="font-size: 0.72rem; color: var(--text-muted);">${formattedDate}${series.duration ? ' • ' + series.duration + ' Mins' : ''}</span>
+                            <strong style="color: var(--text-main); display: block; font-size: 0.92rem;">${escapeHtml(series.title)}</strong>
+                            <span style="font-size: 0.72rem; color: var(--text-muted);">${escapeHtml(formattedDate)}${series.duration ? ' • ' + escapeHtml(series.duration) + ' Mins' : ''}</span>
                           </td>
                           <td style="padding: 0.85rem 0.6rem;">
-                            <span class="badge badge-cyan" style="font-size: 0.72rem;">${series.category}</span>
+                            <span class="badge badge-cyan" style="font-size: 0.72rem;">${escapeHtml(series.category)}</span>
                           </td>
                           <td style="padding: 0.85rem 0.6rem; color: var(--text-secondary); font-size: 0.82rem;">
-                            ${series.level}
+                            ${escapeHtml(series.level)}
                           </td>
                           <td style="padding: 0.85rem 0.6rem;">
                             <span style="font-weight: 800; font-size: 0.98rem; color: ${scoreColor};">
@@ -415,19 +415,19 @@ export function renderAppLayout(container, {
 
                     // Multi-attempt series: Grouped parent entry with expandable attempt selector
                     return `
-                      <tr class="grouped-series-row" data-series-id="${series.id}" style="border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.15s;" onmouseover="this.style.background='rgba(255,255,255,0.02)'" onmouseout="this.style.background='transparent'">
+                      <tr class="grouped-series-row" data-series-id="${escapeHtml(series.id)}" style="border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.15s;" onmouseover="this.style.background='rgba(255,255,255,0.02)'" onmouseout="this.style.background='transparent'">
                         <td style="padding: 0.85rem 0.6rem;">
-                          <strong style="color: var(--text-main); display: block; font-size: 0.92rem;">${series.title}</strong>
+                          <strong style="color: var(--text-main); display: block; font-size: 0.92rem;">${escapeHtml(series.title)}</strong>
                           <div style="display: flex; align-items: center; gap: 0.45rem; margin-top: 0.2rem; flex-wrap: wrap;">
-                            <span style="font-size: 0.72rem; color: var(--text-muted);">${formattedDate}${series.duration ? ' • ' + series.duration + ' Mins' : ''}</span>
+                            <span style="font-size: 0.72rem; color: var(--text-muted);">${escapeHtml(formattedDate)}${series.duration ? ' • ' + escapeHtml(series.duration) + ' Mins' : ''}</span>
                             <span class="badge" style="background: rgba(99, 102, 241, 0.16); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.35); font-weight: 700; font-size: 0.68rem; padding: 0.12rem 0.5rem;">${series.totalAttempts} Attempts</span>
                           </div>
                         </td>
                         <td style="padding: 0.85rem 0.6rem;">
-                          <span class="badge badge-cyan" style="font-size: 0.72rem;">${series.category}</span>
+                          <span class="badge badge-cyan" style="font-size: 0.72rem;">${escapeHtml(series.category)}</span>
                         </td>
                         <td style="padding: 0.85rem 0.6rem; color: var(--text-secondary); font-size: 0.82rem;">
-                          ${series.level}
+                          ${escapeHtml(series.level)}
                         </td>
                         <td style="padding: 0.85rem 0.6rem;">
                           <span style="font-weight: 800; font-size: 0.98rem; color: ${scoreColor};">

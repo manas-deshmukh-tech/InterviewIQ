@@ -144,7 +144,7 @@ class TestAdaptiveLearningAndQuestionOrchestration:
 
         # Simulate candidate completing interview 1
         save_res = client.post("/api/interviews", json={
-            "id": "inv_dedup_1",
+            "id": f"inv_dedup_1_{uuid.uuid4().hex[:8]}",
             "role": "Software Developer",
             "level": "Mid Level",
             "overallScore": 60,
@@ -218,9 +218,10 @@ class TestAdaptiveLearningAndQuestionOrchestration:
         })
         headers = get_test_auth_headers(user_id=user_id, email=email)
 
+        run_suffix = uuid.uuid4().hex[:8]
         # ==================== SCENARIO A: A1 < 50% ====================
         inv_a1 = {
-            "id": "inv_scen_a1",
+            "id": f"inv_scen_a1_{run_suffix}",
             "role": "Data Analyst",
             "level": "Mid Level",
             "overallScore": 44,
@@ -244,7 +245,7 @@ class TestAdaptiveLearningAndQuestionOrchestration:
 
         # ==================== SCENARIO B: A2 < 50% (Recurring Weaknesses) ====================
         inv_a2 = {
-            "id": "inv_scen_a2",
+            "id": f"inv_scen_a2_{run_suffix}",
             "role": "Data Analyst",
             "level": "Mid Level",
             "overallScore": 46,
@@ -270,7 +271,7 @@ class TestAdaptiveLearningAndQuestionOrchestration:
 
         # ==================== SCENARIO C: A3 >= 50% (Improvement & Resolved Weaknesses) ====================
         inv_a3 = {
-            "id": "inv_scen_a3",
+            "id": f"inv_scen_a3_{run_suffix}",
             "role": "Data Analyst",
             "level": "Mid Level",
             "overallScore": 74,
@@ -296,7 +297,7 @@ class TestAdaptiveLearningAndQuestionOrchestration:
 
         # ==================== SCENARIO D: A4 >= 85% (Benchmark Mastered) ====================
         inv_a4 = {
-            "id": "inv_scen_a4",
+            "id": f"inv_scen_a4_{run_suffix}",
             "role": "Data Analyst",
             "level": "Mid Level",
             "overallScore": 88,

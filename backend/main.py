@@ -35,10 +35,13 @@ app = FastAPI(
     version="2.1.0"
 )
 
-# Enable CORS for frontend development and production
+# Enable CORS for configured trusted frontend origins
+_cors_origins_env = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+ALLOWED_CORS_ORIGINS = [o.strip() for o in _cors_origins_env.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -327,7 +330,7 @@ def register_user(req: RegisterRequest):
         # Never trust a browser-supplied role; always enforce canonical Candidate role
         "role": "Candidate",
         "verified": False,
-        "verification_otp": otp,
+        "verification_otp": sec.hash_otp(otp),
         "otp_expires_at": otp_expires_at,
         "otp_attempts": 0,
         "otp_last_sent_at": now_iso,
@@ -411,7 +414,7 @@ def resend_otp(req: ResendOtpRequest):
         ) from exc
 
     db.update_user(user_record["id"], {
-        "verification_otp": new_otp,
+        "verification_otp": sec.hash_otp(new_otp),
         "otp_expires_at": new_expires_at,
         "otp_attempts": 0,
         "otp_last_sent_at": now_iso
@@ -456,22 +459,27 @@ def verify_otp(req: VerifyOtpRequest):
             detail="Maximum verification attempts exceeded. This verification code has been invalidated. Please request a new code."
         )
 
-    # 2. Expiration validation
+    # 2. Expiration validation (fail closed)
     stored_expiry = user_record.get("otp_expires_at")
-    if stored_expiry:
-        try:
-            exp_dt = datetime.fromisoformat(stored_expiry)
-            if datetime.utcnow() > exp_dt:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Verification code has expired. Please request a new code."
-                )
-        except HTTPException:
-            raise
-        except Exception:
-            pass
+    if not stored_expiry:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification code has expired. Please request a new code."
+        )
+    try:
+        exp_dt = datetime.fromisoformat(stored_expiry)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification code is invalid or expired. Please request a new code."
+        )
+    if datetime.utcnow() > exp_dt:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification code has expired. Please request a new code."
+        )
 
-    # 3. Constant-time OTP comparison
+    # 3. Constant-time hashed OTP comparison
     stored_otp = user_record.get("verification_otp")
     if not stored_otp:
         raise HTTPException(
@@ -479,8 +487,7 @@ def verify_otp(req: VerifyOtpRequest):
             detail="No active verification code found. Please request a new code."
         )
 
-    import secrets
-    is_match = secrets.compare_digest(str(stored_otp).strip(), str(req.otp).strip())
+    is_match = sec.verify_hashed_otp(str(stored_otp), str(req.otp))
 
     if not is_match:
         new_attempts = current_attempts + 1
@@ -1199,7 +1206,15 @@ def verify_change_email(
         except HTTPException:
             raise
         except Exception:
-            pass
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Verification code is invalid or expired. Please request a new code."
+            )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification code has expired. Please request a new code."
+        )
 
     # 3. Constant-time hash verification
     stored_hash = user_record.get("pending_email_otp_hash")
@@ -1370,6 +1385,12 @@ def create_interview_session(
     """
     user_id = current_user["id"]
     inv_id = interview_data.get("id") or ("inv_" + str(int(datetime.utcnow().timestamp() * 1000)))
+    existing_interview = db.get_interview_by_id(inv_id)
+    if existing_interview and existing_interview.get("user_id") != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to overwrite another user's interview."
+        )
     interview_data["id"] = inv_id
 
     role = interview_data.get("role") or "Software Developer"
@@ -1481,7 +1502,10 @@ def create_interview_session(
     interview_data["focusEvents"] = focus_events
     interview_data["focusSummary"] = db.summarize_focus_events(focus_events)
 
-    saved = db.save_interview(interview_data, enforced_user_id=user_id)
+    try:
+        saved = db.save_interview(interview_data, enforced_user_id=user_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return {
         "success": True,
         "interview": saved,
@@ -1960,12 +1984,23 @@ def remove_interview(
 # ==================== NLP & AI Evaluation Endpoints ====================
 
 @app.post("/api/evaluate")
-def evaluate_interview_answer(req: EvaluationRequest):
+def evaluate_interview_answer(
+    req: EvaluationRequest,
+    current_user: Optional[Dict[str, Any]] = Depends(sec.get_optional_current_user),
+    x_demo_session_id: Optional[str] = Header(default=None, alias="X-Demo-Session-Id"),
+    x_demo_session_token: Optional[str] = Header(default=None, alias="X-Demo-Session-Token"),
+):
     """
     Evaluates candidate response using the AI & Data Science pipeline.
-    Prioritizes OpenAI when configured; seamlessly falls back to hardened Python NLP.
-    Empty answers are immediately graded 0.
+    Requires either an authenticated JWT user OR a verified active Free Demo session token.
     """
+    if not current_user:
+        if not x_demo_session_id or not x_demo_session_token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication or an active demo session token is required."
+            )
+        _require_verified_demo_session(x_demo_session_id, x_demo_session_token, caller_user=None)
     answer_text = (req.answer or "").strip()
     if not answer_text:
         return {"success": True, "data": analyzer._empty_result()}

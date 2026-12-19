@@ -313,7 +313,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
                   type="text" 
                   id="role-search-input" 
                   class="input-text" 
-                  value="${searchQuery}" 
+                  value="${escapeHtml(searchQuery)}"
                   placeholder="Search by role, skill, or keyword..." 
                   style="padding-left: 2.3rem; padding-top: 0.55rem; padding-bottom: 0.55rem; font-size: 0.88rem; border-radius: 999px;"
                 />

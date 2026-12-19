@@ -16,6 +16,7 @@ from security import (
     check_password_strength,
     validate_password_strength,
     generate_secure_otp,
+    verify_hashed_otp,
     verify_otp_timestamp,
     create_access_token,
     decode_access_token,
@@ -34,9 +35,23 @@ from database import (
 
 
 @pytest.fixture(scope="session")
-def client():
-    with TestClient(app) as test_client:
-        yield test_client
+def client(tmp_path_factory):
+    import database as db
+    tmp_db = str(tmp_path_factory.mktemp("sec_db") / "security_test.db")
+    orig_engine = db.ACTIVE_ENGINE
+    orig_mysql_engine = db._mysql_engine
+    orig_sqlite_path = db.SQLITE_PATH
+    db.ACTIVE_ENGINE = "sqlite"
+    db._mysql_engine = None
+    db.SQLITE_PATH = tmp_db
+    db.init_db()
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        db.ACTIVE_ENGINE = orig_engine
+        db._mysql_engine = orig_mysql_engine
+        db.SQLITE_PATH = orig_sqlite_path
 
 
 # ---------------------------------------------------------
@@ -308,7 +323,7 @@ def test_registration_and_otp_verification_flow(client):
 
     # Step 1: Register User with mocked SMTP delivery
     from unittest.mock import patch
-    with patch("email_service.send_otp_email", return_value=True):
+    with patch("email_service.send_otp_email", return_value=True) as mock_send:
         reg_res = client.post("/api/auth/register", json={
             "name": "Automated Tester",
             "email": test_email,
@@ -328,11 +343,13 @@ def test_registration_and_otp_verification_flow(client):
     assert "verification_otp" not in user_data
     assert "otp_expires_at" not in user_data
 
-    # Obtain OTP generated for test verification directly from database record
+    # Capture OTP dispatched via email service and verify it matches hashed DB value
+    generated_otp = mock_send.call_args[1]["otp"]
+    assert len(generated_otp) == 6
     user_record = get_user_by_email(test_email, include_credentials=True)
     assert user_record is not None
-    generated_otp = user_record["verification_otp"]
-    assert len(generated_otp) == 6
+    assert user_record["verification_otp"] != generated_otp
+    assert verify_hashed_otp(user_record["verification_otp"], generated_otp) is True
 
     # Step 2: Attempt verification with invalid OTP -> Must fail
     bad_otp_res = client.post("/api/auth/verify-otp", json={
@@ -532,30 +549,25 @@ def test_change_password_policy_enforcement(client):
     assert res_wrong.status_code == 400
     assert "incorrect" in res_wrong.json()["detail"]
 
-    # 4. Successful password change with valid 8-character password
-    res_valid = client.post("/api/auth/change-password", headers=headers, json={
-        "userId": user_id,
-        "currentPassword": "password123",
-        "newPassword": "BrandNewSecurePassphrase#2026!"
-    })
-    assert res_valid.status_code == 200
-
-    # 5. Log in with the new password
-    new_login = client.post("/api/auth/login", json={
-        "email": "candidate@interviewiq.io",
-        "password": "BrandNewSecurePassphrase#2026!"
-    })
-    assert new_login.status_code == 200
-
-    # Revert password back so subsequent tests maintain expected seed state
-    revert_res = client.post("/api/auth/change-password", headers={"Authorization": f"Bearer {new_login.json()['access_token']}"}, json={
-        "userId": user_id,
-        "currentPassword": "BrandNewSecurePassphrase#2026!",
-        "newPassword": "password123_temp"
-    })
-    # Reset directly in DB to standard test password123
+    # 4. Successful password change with valid 8-character password (guaranteed cleanup)
     from database import update_user
-    update_user(user_id, {"password_hash": hash_password("password123")})
+    try:
+        res_valid = client.post("/api/auth/change-password", headers=headers, json={
+            "userId": user_id,
+            "currentPassword": "password123",
+            "newPassword": "BrandNewSecurePassphrase#2026!"
+        })
+        assert res_valid.status_code == 200
+
+        # 5. Log in with the new password
+        new_login = client.post("/api/auth/login", json={
+            "email": "candidate@interviewiq.io",
+            "password": "BrandNewSecurePassphrase#2026!"
+        })
+        assert new_login.status_code == 200
+    finally:
+        # Reset directly in DB to standard test password123
+        update_user(user_id, {"password_hash": hash_password("password123")})
 
 
 def test_login_accepts_existing_short_password_account(client):

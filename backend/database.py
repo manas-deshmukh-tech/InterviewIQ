@@ -871,10 +871,12 @@ def sanitize_user(user_dict: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
 def get_user_by_email(email: str, include_credentials: bool = False, use_test_db: bool = False) -> Optional[Dict[str, Any]]:
     """Retrieves user by email. Case-insensitive lookup."""
     conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),))
-    row = cursor.fetchone()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),))
+        row = cursor.fetchone()
+    finally:
+        conn.close()
     if not row:
         return None
     res = dict(row)
@@ -884,10 +886,12 @@ def get_user_by_email(email: str, include_credentials: bool = False, use_test_db
 def get_user_by_id(user_id: str, include_credentials: bool = False, use_test_db: bool = False) -> Optional[Dict[str, Any]]:
     """Retrieves user by unique ID."""
     conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
-    row = cursor.fetchone()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+        row = cursor.fetchone()
+    finally:
+        conn.close()
     if not row:
         return None
     res = dict(row)
@@ -897,10 +901,12 @@ def get_user_by_id(user_id: str, include_credentials: bool = False, use_test_db:
 def list_users(use_test_db: bool = False) -> List[Dict[str, Any]]:
     """Returns all users with sanitized fields (safe for rosters)."""
     conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("SELECT id, name, email, role, verified, target_role, level, avatar, created_at FROM users")
-    rows = cursor.fetchall()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, name, email, role, verified, target_role, level, avatar, created_at FROM users")
+        rows = cursor.fetchall()
+    finally:
+        conn.close()
     return [dict(r) for r in rows]
 
 
@@ -915,24 +921,26 @@ def _clean_optional_text(value: Any) -> Optional[str]:
 def create_user(user: Dict[str, Any], use_test_db: bool = False) -> Dict[str, Any]:
     """Inserts a new user record using strictly parameterized queries."""
     conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    target_role = _clean_optional_text(user.get("target_role"))
-    level = _clean_optional_text(user.get("level"))
-    cursor.execute("""
-        INSERT INTO users (id, name, email, password_hash, role, verified, verification_otp, otp_expires_at, consent_date, target_role, level, avatar, created_at, otp_attempts, otp_last_sent_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        user["id"], user["name"], user["email"], user["password_hash"],
-        user.get("role", "Candidate"), 1 if user.get("verified", False) else 0,
-        user.get("verification_otp"), user.get("otp_expires_at"),
-        user.get("consent_date"), target_role,
-        level, user.get("avatar"),
-        user.get("created_at", datetime.utcnow().isoformat()),
-        int(user.get("otp_attempts") or 0),
-        user.get("otp_last_sent_at")
-    ))
-    conn.commit()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        target_role = _clean_optional_text(user.get("target_role"))
+        level = _clean_optional_text(user.get("level"))
+        cursor.execute("""
+            INSERT INTO users (id, name, email, password_hash, role, verified, verification_otp, otp_expires_at, consent_date, target_role, level, avatar, created_at, otp_attempts, otp_last_sent_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            user["id"], user["name"], user["email"], user["password_hash"],
+            user.get("role", "Candidate"), 1 if user.get("verified", False) else 0,
+            user.get("verification_otp"), user.get("otp_expires_at"),
+            user.get("consent_date"), target_role,
+            level, user.get("avatar"),
+            user.get("created_at", datetime.utcnow().isoformat()),
+            int(user.get("otp_attempts") or 0),
+            user.get("otp_last_sent_at")
+        ))
+        conn.commit()
+    finally:
+        conn.close()
     sanitized_payload = {**user, "target_role": target_role, "level": level}
     return sanitize_user(sanitized_payload)
 
@@ -943,25 +951,26 @@ def update_user(user_id: str, fields: Dict[str, Any], use_test_db: bool = False)
     Rejects any unapproved column keys to prevent SQL injection & privilege escalation.
     """
     conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
+    try:
+        cursor = conn.cursor()
 
-    set_clauses = []
-    values = []
-    for k, v in fields.items():
-        actual_col = COLUMN_ALIASES.get(k, k)
-        if actual_col in ALLOWED_USER_COLUMNS:
-            set_clauses.append(f"{actual_col} = ?")
-            values.append(v)
+        set_clauses = []
+        values = []
+        for k, v in fields.items():
+            actual_col = COLUMN_ALIASES.get(k, k)
+            if actual_col in ALLOWED_USER_COLUMNS:
+                set_clauses.append(f"{actual_col} = ?")
+                values.append(v)
 
-    if not set_clauses:
+        if not set_clauses:
+            return get_user_by_id(user_id, use_test_db=use_test_db)
+
+        values.append(user_id)
+        query = f"UPDATE users SET {', '.join(set_clauses)} WHERE id = ?"
+        cursor.execute(query, values)
+        conn.commit()
+    finally:
         conn.close()
-        return get_user_by_id(user_id, use_test_db=use_test_db)
-
-    values.append(user_id)
-    query = f"UPDATE users SET {', '.join(set_clauses)} WHERE id = ?"
-    cursor.execute(query, values)
-    conn.commit()
-    conn.close()
     return get_user_by_id(user_id, use_test_db=use_test_db)
 
 
@@ -1002,10 +1011,12 @@ def delete_user(user_id: str, use_test_db: bool = False):
 def get_interview_by_id(interview_id: str, use_test_db: bool = False) -> Optional[Dict[str, Any]]:
     """Fetches a single interview session by its unique ID."""
     conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM interview_sessions WHERE id = ?", (interview_id,))
-    row = cursor.fetchone()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM interview_sessions WHERE id = ?", (interview_id,))
+        row = cursor.fetchone()
+    finally:
+        conn.close()
     if not row:
         return None
     d = dict(row)
@@ -1039,13 +1050,15 @@ def get_interview_by_id(interview_id: str, use_test_db: bool = False) -> Optiona
 def list_interviews(user_id: Optional[str] = None, use_test_db: bool = False) -> List[Dict[str, Any]]:
     """Lists interview sessions, optionally filtered by user ID."""
     conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    if user_id:
-        cursor.execute("SELECT * FROM interview_sessions WHERE user_id = ? ORDER BY created_at DESC", (user_id,))
-    else:
-        cursor.execute("SELECT * FROM interview_sessions ORDER BY created_at DESC")
-    rows = cursor.fetchall()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        if user_id:
+            cursor.execute("SELECT * FROM interview_sessions WHERE user_id = ? ORDER BY created_at DESC", (user_id,))
+        else:
+            cursor.execute("SELECT * FROM interview_sessions ORDER BY created_at DESC")
+        rows = cursor.fetchall()
+    finally:
+        conn.close()
 
     results = []
     for r in rows:
@@ -1085,68 +1098,79 @@ def save_interview(data: Dict[str, Any], enforced_user_id: Optional[str] = None,
     Uses ON DUPLICATE KEY UPDATE in MySQL and INSERT OR REPLACE in SQLite.
     """
     conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    is_mysql = conn._is_mysql
+    try:
+        cursor = conn.cursor()
+        is_mysql = conn._is_mysql
 
-    inv_id = data.get("id") or ("inv_" + str(int(datetime.utcnow().timestamp() * 1000)))
-    user_id = enforced_user_id or data.get("userId") or data.get("user_id") or "usr_cand_1"
-    title = data.get("title") or "Technical AI Interview"
-    category = data.get("category") or "Software & Engineering"
-    role = data.get("role") or "Software Engineer"
-    level = data.get("level") or "Mid Level"
-    raw_score = data.get("overallScore")
-    if raw_score is None:
-        raw_score = data.get("overall_score")
-    if raw_score is None and isinstance(data.get("report"), dict):
-        raw_score = data["report"].get("overallScore") if data["report"].get("overallScore") is not None else data["report"].get("overall_score")
-    if raw_score is not None:
-        try:
-            overall_score = int(round(float(raw_score)))
-        except (ValueError, TypeError):
+        inv_id = data.get("id") or ("inv_" + str(int(datetime.utcnow().timestamp() * 1000)))
+        user_id = enforced_user_id or data.get("userId") or data.get("user_id") or "usr_cand_1"
+
+        if enforced_user_id:
+            cursor.execute("SELECT user_id FROM interview_sessions WHERE id = ?", (inv_id,))
+            existing_row = cursor.fetchone()
+            if existing_row:
+                existing_owner = dict(existing_row).get("user_id")
+                if existing_owner and existing_owner != enforced_user_id:
+                    raise PermissionError("You do not have permission to overwrite another user's interview.")
+
+        title = data.get("title") or "Technical AI Interview"
+        category = data.get("category") or "Software & Engineering"
+        role = data.get("role") or "Software Engineer"
+        level = data.get("level") or "Mid Level"
+        raw_score = data.get("overallScore")
+        if raw_score is None:
+            raw_score = data.get("overall_score")
+        if raw_score is None and isinstance(data.get("report"), dict):
+            raw_score = data["report"].get("overallScore") if data["report"].get("overallScore") is not None else data["report"].get("overall_score")
+        if raw_score is not None:
+            try:
+                overall_score = int(round(float(raw_score)))
+            except (ValueError, TypeError):
+                overall_score = 0
+        else:
             overall_score = 0
-    else:
-        overall_score = 0
-    mode = data.get("mode") or "Technical Practice"
-    created_at = data.get("date") or datetime.utcnow().isoformat()
-    attempt_number = int(data.get("attempt_number") or data.get("attemptNumber") or 1)
-    parent_attempt_id = data.get("parent_attempt_id") or data.get("parentAttemptId")
+        mode = data.get("mode") or "Technical Practice"
+        created_at = data.get("date") or datetime.utcnow().isoformat()
+        attempt_number = int(data.get("attempt_number") or data.get("attemptNumber") or 1)
+        parent_attempt_id = data.get("parent_attempt_id") or data.get("parentAttemptId")
 
-    metrics_raw = data.get("metrics") or {}
-    report_raw = data
+        metrics_raw = data.get("metrics") or {}
+        report_raw = data
 
-    metrics_json = json.dumps(metrics_raw) if not isinstance(metrics_raw, str) else metrics_raw
-    report_json = json.dumps(report_raw) if not isinstance(report_raw, str) else report_raw
+        metrics_json = json.dumps(metrics_raw) if not isinstance(metrics_raw, str) else metrics_raw
+        report_json = json.dumps(report_raw) if not isinstance(report_raw, str) else report_raw
 
-    if is_mysql:
-        cursor.execute("""
-            INSERT INTO interview_sessions (id, user_id, title, category, role, level, overall_score, mode, metrics_json, report_json, created_at, attempt_number, parent_attempt_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE
-                user_id = VALUES(user_id),
-                title = VALUES(title),
-                category = VALUES(category),
-                role = VALUES(role),
-                level = VALUES(level),
-                overall_score = VALUES(overall_score),
-                mode = VALUES(mode),
-                metrics_json = VALUES(metrics_json),
-                report_json = VALUES(report_json),
-                created_at = VALUES(created_at),
-                attempt_number = VALUES(attempt_number),
-                parent_attempt_id = VALUES(parent_attempt_id)
-        """, (
-            inv_id, user_id, title, category, role, level, overall_score, mode, metrics_json, report_json, created_at, attempt_number, parent_attempt_id
-        ))
-    else:
-        cursor.execute("""
-            INSERT OR REPLACE INTO interview_sessions (id, user_id, title, category, role, level, overall_score, mode, metrics_json, report_json, created_at, attempt_number, parent_attempt_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            inv_id, user_id, title, category, role, level, overall_score, mode, metrics_json, report_json, created_at, attempt_number, parent_attempt_id
-        ))
+        if is_mysql:
+            cursor.execute("""
+                INSERT INTO interview_sessions (id, user_id, title, category, role, level, overall_score, mode, metrics_json, report_json, created_at, attempt_number, parent_attempt_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    user_id = VALUES(user_id),
+                    title = VALUES(title),
+                    category = VALUES(category),
+                    role = VALUES(role),
+                    level = VALUES(level),
+                    overall_score = VALUES(overall_score),
+                    mode = VALUES(mode),
+                    metrics_json = VALUES(metrics_json),
+                    report_json = VALUES(report_json),
+                    created_at = VALUES(created_at),
+                    attempt_number = VALUES(attempt_number),
+                    parent_attempt_id = VALUES(parent_attempt_id)
+            """, (
+                inv_id, user_id, title, category, role, level, overall_score, mode, metrics_json, report_json, created_at, attempt_number, parent_attempt_id
+            ))
+        else:
+            cursor.execute("""
+                INSERT OR REPLACE INTO interview_sessions (id, user_id, title, category, role, level, overall_score, mode, metrics_json, report_json, created_at, attempt_number, parent_attempt_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                inv_id, user_id, title, category, role, level, overall_score, mode, metrics_json, report_json, created_at, attempt_number, parent_attempt_id
+            ))
 
-    conn.commit()
-    conn.close()
+        conn.commit()
+    finally:
+        conn.close()
 
     data["id"] = inv_id
     data["userId"] = user_id
@@ -1162,11 +1186,13 @@ def save_interview(data: Dict[str, Any], enforced_user_id: Optional[str] = None,
 def delete_interview(interview_id: str, use_test_db: bool = False):
     """Deletes an interview session and its associated focus events by ID."""
     conn = get_connection(use_test_db=use_test_db)
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM interview_focus_events WHERE interview_id = ?", (interview_id,))
-    cursor.execute("DELETE FROM interview_sessions WHERE id = ?", (interview_id,))
-    conn.commit()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM interview_focus_events WHERE interview_id = ?", (interview_id,))
+        cursor.execute("DELETE FROM interview_sessions WHERE id = ?", (interview_id,))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 # ==================== Question History & Deduplication Layer ====================

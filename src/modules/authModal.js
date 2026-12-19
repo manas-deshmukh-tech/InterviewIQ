@@ -1,5 +1,14 @@
 import { authState, sha256 } from './auth.js';
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
   const existing = document.getElementById('auth-modal-root');
   if (existing) existing.remove();
@@ -137,7 +146,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
       <form id="forgot-form" style="display: flex; flex-direction: column; gap: 0.85rem;">
         <div class="input-group" style="margin-bottom: 0;">
           <label class="input-label" style="font-size: 0.8rem;">Email Address</label>
-          <input type="email" id="forgot-email" class="input-text" style="padding: 0.55rem 0.8rem; font-size: 0.9rem;" placeholder="you@university.edu" value="${resetEmail || ''}" required />
+          <input type="email" id="forgot-email" class="input-text" style="padding: 0.55rem 0.8rem; font-size: 0.9rem;" placeholder="you@university.edu" value="${escapeHtml(resetEmail || '')}" required />
         </div>
 
         <button type="submit" id="forgot-submit-btn" class="btn btn-primary" style="width: 100%; padding: 0.7rem; font-size: 0.95rem; margin-top: 0.25rem;">
@@ -161,7 +170,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         </div>
         <h2 style="font-size: 1.35rem; font-weight: 700; color: #fff; line-height: 1.2;">Verify Reset Code</h2>
         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">
-          A single-use verification code was dispatched to <strong style="color: #fff;">${resetEmail}</strong>
+          A single-use verification code was dispatched to <strong style="color: #fff;">${escapeHtml(resetEmail)}</strong>
         </p>
       </div>
 
@@ -210,7 +219,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         </div>
         <h2 style="font-size: 1.35rem; font-weight: 700; color: #fff; line-height: 1.2;">Create New Password</h2>
         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">
-          Set a secure new password for <strong style="color: #fff;">${resetEmail}</strong>
+          Set a secure new password for <strong style="color: #fff;">${escapeHtml(resetEmail)}</strong>
         </p>
       </div>
 
@@ -268,7 +277,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         </div>
         <h2 style="font-size: 1.5rem; font-weight: 700; color: #fff;">Verify Your Email</h2>
         <p style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 0.3rem;">
-          A single-use verification code was dispatched to <strong style="color: #fff;">${pendingEmail}</strong>
+          A single-use verification code was dispatched to <strong style="color: #fff;">${escapeHtml(pendingEmail)}</strong>
         </p>
       </div>
 
@@ -590,7 +599,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         e.preventDefault();
         const emailInput = root.querySelector('#forgot-email');
         const alertBox = root.querySelector('#forgot-alert');
-        const submitBtn = root.querySelector('#btn-forgot-submit');
+        const submitBtn = root.querySelector('#forgot-submit-btn');
         if (!emailInput) return;
         const email = emailInput.value.trim();
         if (!email) return;

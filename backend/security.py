@@ -19,10 +19,16 @@ from fastapi import Depends, HTTPException, Security, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 # Cryptographically sound secret key (>= 32 bytes for HS256)
-JWT_SECRET_KEY = os.getenv(
-    "JWT_SECRET_KEY",
-    "interviewiq_super_secure_jwt_secret_token_key_2026_production_grade_32b_minimum"
-)
+_env_jwt_secret = os.getenv("JWT_SECRET_KEY", "").strip()
+if _env_jwt_secret:
+    if os.getenv("INTERVIEWIQ_ENV", "").strip().lower() == "production" and len(_env_jwt_secret) < 32:
+        raise RuntimeError("JWT_SECRET_KEY must be at least 32 characters in production.")
+    JWT_SECRET_KEY = _env_jwt_secret
+elif os.getenv("INTERVIEWIQ_ENV", "").strip().lower() == "production":
+    raise RuntimeError("JWT_SECRET_KEY environment variable must be configured in production.")
+else:
+    # Ephemeral per-process secret for local dev/tests when JWT_SECRET_KEY is not configured
+    JWT_SECRET_KEY = secrets.token_urlsafe(48)
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))  # 24 Hours
 OTP_EXPIRE_MINUTES = 10

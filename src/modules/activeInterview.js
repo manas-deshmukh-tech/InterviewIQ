@@ -1,4 +1,5 @@
 import { SpeechEngine } from './speechEngine.js';
+import { escapeHtml } from './dashboardAnalytics.js';
 import { SUPPORTED_SPEECH_LANGS } from './speechTranscriptNormalizer.js';
 import { evaluateAnswer, evaluateAnswerAsync } from './scoringEngine.js';
 import { PERSONAS, getInterviewer } from '../data/questionBank.js';
@@ -638,15 +639,6 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
-      onStateChange: (st) => {
-        if (st === 'LISTENING') {
-          interviewState = 'RECORDING';
-          updateUIState();
-        } else if (st === 'ERROR' || st === 'UNSUPPORTED') {
-          interviewState = 'WAITING_FOR_ANSWER';
-          updateUIState();
-        }
-      },
       onTranscriptUpdate: ({ transcript, rawTranscript, fillers, pauses }) => {
         liveTranscript = transcript;
         liveRawTranscript = rawTranscript || transcript;
@@ -673,6 +665,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         });
       },
       onStateChange: (state) => {
+        if (state === 'LISTENING') {
+          interviewState = 'RECORDING';
+          updateUIState();
+          return;
+        }
         if (state === 'NO_SPEECH' && interviewState === 'RECORDING' && !liveTranscript) {
           const transcriptEl = container.querySelector('#active-transcript-box');
           setTranscriptBoxState(
@@ -682,7 +679,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           );
           return;
         }
-        if ((state === 'UNSUPPORTED' || state === 'ERROR' || state === 'PAUSED') && interviewState === 'RECORDING' && !speechEngine.isListening) {
+        if (state === 'ERROR' || state === 'UNSUPPORTED' || (state === 'PAUSED' && interviewState === 'RECORDING' && !speechEngine.isListening)) {
           interviewState = 'WAITING_FOR_ANSWER';
           updateUIState();
         }
@@ -1216,9 +1213,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
                     <span id="active-filler-count" class="badge active-filler-badge" style="font-size: 0.62rem;">0 fillers</span>
                   </div>
                 </div>
-                <div id="active-speech-warning" class="active-speech-warning" style="display: ${speechWarning ? 'block' : 'none'};">${speechWarning}</div>
+                <div id="active-speech-warning" class="active-speech-warning" style="display: ${speechWarning ? 'block' : 'none'};">${escapeHtml(speechWarning)}</div>
                 <div id="active-transcript-box" class="active-transcript-content ${liveTranscript ? 'is-live-transcript' : 'is-standby'}">
-                  ${liveTranscript || 'Microphone will capture speech here when you begin speaking...'}
+                  ${liveTranscript ? escapeHtml(liveTranscript) : 'Microphone will capture speech here when you begin speaking...'}
                 </div>
               </div>
             </div>
@@ -1231,7 +1228,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
                   + STAR Example
                 </button>
               </div>
-              <textarea id="active-manual-input" class="input-textarea" rows="3" style="flex: 1 1 auto; resize: none; min-height: 0; font-size: 0.86rem; padding: 0.55rem 0.75rem;" placeholder="Cite concrete technical methodologies, trade-offs, metrics, and project outcomes...">${manualAnswerBuffer}</textarea>
+              <textarea id="active-manual-input" class="input-textarea" rows="3" style="flex: 1 1 auto; resize: none; min-height: 0; font-size: 0.86rem; padding: 0.55rem 0.75rem;" placeholder="Cite concrete technical methodologies, trade-offs, metrics, and project outcomes...">${escapeHtml(manualAnswerBuffer)}</textarea>
             </div>
 
           </div>

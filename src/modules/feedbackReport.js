@@ -1,4 +1,5 @@
 import confetti from 'canvas-confetti';
+import { escapeHtml } from './dashboardAnalytics.js';
 import { getSessionScore } from './interviewGrouping.js';
 import { fetchInterviewFocusEvents, renderFocusMonitoringSectionHtml } from './focusMonitor.js';
 
@@ -140,7 +141,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               ` : ''}
             </div>
             <h3 style="font-size: 1.15rem; font-weight: 700; color: #fff; line-height: 1.4; margin: 0;">
-              ${qText}
+              ${escapeHtml(qText)}
             </h3>
           </div>
 
@@ -160,7 +161,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           <div style="margin-top: 0.4rem; padding: 0.85rem 1.1rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--radius-sm); font-size: 0.88rem; color: ${isUnattempted ? '#fda4af' : '#e2e8f0'}; line-height: 1.5; font-style: italic;">
             ${isUnattempted 
               ? '⚠️ (No answer submitted / Unattempted)' 
-              : `"${ansText}"`
+              : `"${escapeHtml(ansText)}"`
             }
           </div>
         </div>
@@ -311,7 +312,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <div style="display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.25rem;">
                   ${evaluation.evidenceDossier.exactCandidateQuotes.map(q => `
                     <div style="background: rgba(0,0,0,0.2); border-left: 2px solid var(--secondary); padding: 0.4rem 0.65rem; border-radius: 3px; font-size: 0.78rem; color: #e2e8f0; font-style: italic;">
-                      "${q}"
+                      "${escapeHtml(q)}"
                     </div>
                   `).join('')}
                 </div>
@@ -322,7 +323,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.75rem; color: var(--text-muted); margin-top: 0.4rem;">
                 <span>Quantitative Proof:</span>
                 ${evaluation.evidenceDossier.quantitativeMetricsCited.map(m => `
-                  <span class="badge badge-emerald" style="font-family: var(--font-mono); font-size: 0.75rem;">${m}</span>
+                  <span class="badge badge-emerald" style="font-family: var(--font-mono); font-size: 0.75rem;">${escapeHtml(m)}</span>
                 `).join('')}
               </div>
             ` : ''}
@@ -338,7 +339,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             <div style="display: flex; flex-direction: column; gap: 0.5rem;">
               ${evaluation.coachingTips.map(tip => `
                 <div style="padding: 0.65rem 0.9rem; background: rgba(255,255,255,0.02); border-left: 3px solid var(--primary); border-radius: 3px; font-size: 0.8rem;">
-                  <strong style="color: #fff;">${tip.type || 'Recommendation'}:</strong> <span style="color: var(--text-secondary);">${tip.action || tip}</span>
+                  <strong style="color: #fff;">${escapeHtml(tip.type || 'Recommendation')}:</strong> <span style="color: var(--text-secondary);">${escapeHtml(tip.action || tip)}</span>
                 </div>
               `).join('')}
             </div>
@@ -361,17 +362,17 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 Attempt ${attemptNum} ${deltaFromA1 !== 0 ? (deltaFromA1 > 0 ? `(+${deltaFromA1}% from Attempt 1)` : `(${deltaFromA1}% from Attempt 1)`) : ''}
               </span>
               <span class="badge badge-emerald">InterviewIQ Verified Audit</span>
-              <span class="badge badge-purple">${report.category || 'Technical'} Track</span>
-              <span class="badge" style="background: rgba(255,255,255,0.08);">${report.mode || 'Technical Practice'}</span>
+              <span class="badge badge-purple">${escapeHtml(report.category || 'Technical')} Track</span>
+              <span class="badge" style="background: rgba(255,255,255,0.08);">${escapeHtml(report.mode || 'Technical Practice')}</span>
               ${answers[0]?.evaluation?.isPythonEngine ? `
                 <span class="badge" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
                   🐍 Python NLP Engine (FastAPI)
                 </span>
               ` : ''}
             </div>
-            <h1 style="font-size: 1.85rem; font-weight: 800; color: #fff; margin: 0;">${report.title || 'Interview Evaluation Report'}</h1>
+            <h1 style="font-size: 1.85rem; font-weight: 800; color: #fff; margin: 0;">${escapeHtml(report.title || 'Interview Evaluation Report')}</h1>
             <p style="font-size: 0.84rem; color: var(--text-secondary); margin-top: 0.2rem;">
-              Evaluated under <strong>${report.persona || 'AI Interviewer'}</strong> • Project Anchor: <strong>${report.projectName || 'Production Architecture'}</strong>
+              Evaluated under <strong>${escapeHtml(report.persona || 'AI Interviewer')}</strong> • Project Anchor: <strong>${escapeHtml(report.projectName || 'Production Architecture')}</strong>
             </p>
           </div>
 
@@ -421,7 +422,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               Technical &amp; Communication Evaluation Summary
             </h3>
             <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5; margin: 0;">
-              ${report.feedbackSummary || `Simulated under ${report.persona || 'AI Interviewer'} rubric. Performance evaluated across all ${answers.length} question${answers.length > 1 ? 's' : ''} for correctness, depth, articulation, and evidence.`}
+              ${report.feedbackSummary ? escapeHtml(report.feedbackSummary) : `Simulated under ${escapeHtml(report.persona || 'AI Interviewer')} rubric. Performance evaluated across all ${answers.length} question${answers.length > 1 ? 's' : ''} for correctness, depth, articulation, and evidence.`}
             </p>
           </div>
 
