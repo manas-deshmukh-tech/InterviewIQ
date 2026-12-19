@@ -184,6 +184,21 @@ data["Software Developer"] = [
             "examples": "Details gh-ost binlog stream parsing or pt-osc trigger approaches."
         },
         "followUp": "How would you handle a schema change that requires backfilling computed values without locking rows?"
+    },
+    {
+        "id": "sd_senior_4",
+        "question": "How do you design an idempotent REST API and distributed rate-limiting layer for a payment or order-submission service under bursty retries?",
+        "topic": "API Design & Reliability",
+        "questionType": "system_design",
+        "level": "Senior",
+        "idealKeywords": ["idempotency key", "atomic lock", "token bucket", "Redis Lua", "429 Too Many Requests", "Retry-After", "at-least-once delivery"],
+        "rubric": {
+            "correctness": "Combines client-supplied idempotency keys with atomic state transitions and distributed rate limiting.",
+            "depth": "Explains token-bucket vs sliding-window algorithms, race conditions on concurrent retries, and safe TTL eviction.",
+            "clarity": "Structured request-lifecycle walkthrough.",
+            "examples": "References Stripe-style Idempotency-Key headers and Redis Lua scripts."
+        },
+        "followUp": "What happens if a client reuses an idempotency key with a different request payload?"
     }
 ]
 

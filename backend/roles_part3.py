@@ -181,6 +181,21 @@ PART3_DATA = {
                 "examples": "Designing a flagship productivity app with consistent brand colors and typography while adapting navigation to iOS TabBar and Android NavigationBar."
             },
             "followUp": "What is the danger of forcing an exact 1:1 pixel clone of an iOS design onto an Android application?"
+        },
+        {
+            "id": "ux_senior_4",
+            "question": "How do you conduct a WCAG 2.1 AA accessibility audit for a complex data-heavy web dashboard, and how do you partner with engineers to fix keyboard and screen-reader barriers?",
+            "topic": "Accessibility & Inclusive Design",
+            "questionType": "practical",
+            "level": "Senior",
+            "idealKeywords": ["WCAG 2.1 AA", "color contrast (4.5:1)", "keyboard navigation", "focus trap", "ARIA landmarks", "screen reader", "semantic HTML", "reduced motion"],
+            "rubric": {
+                "correctness": "Covers visual contrast, keyboard-only operability, semantic structure, and assistive tech testing.",
+                "depth": "Specifies contrast ratios (4.5:1 normal, 3:1 large), focus management in modals, and ARIA live regions.",
+                "clarity": "Actionable design-to-engineering handoff.",
+                "examples": "Annotates Figma specs with tab order, ARIA labels, and VoiceOver/NVDA verification."
+            },
+            "followUp": "How do you balance brand color palettes with strict WCAG contrast requirements?"
         }
     ],
 
@@ -364,6 +379,21 @@ PART3_DATA = {
                 "examples": "Driving 95% active adoption of a new Salesforce/SAP rollout across 5,000 employees within 90 days of go-live."
             },
             "followUp": "How do you monitor and measure employee sentiment and system adoption drop-offs in the critical 30 days post-go-live?"
+        },
+        {
+            "id": "ba_senior_4",
+            "question": "Two senior stakeholders give conflicting requirements for the same checkout workflow—Compliance demands extra verification steps while Growth demands one-click speed. How do you resolve and document the final scope?",
+            "topic": "Conflict Resolution & Requirements Trade-offs",
+            "questionType": "behavioral",
+            "level": "Senior",
+            "idealKeywords": ["stakeholder alignment", "risk-based segmentation", "MoSCoW", "decision matrix", "conversion funnel", "regulatory compliance", "RACI", "sign-off"],
+            "rubric": {
+                "correctness": "Uses objective data, regulatory risk assessment, and structured trade-off facilitation.",
+                "depth": "Proposes risk-tiered UX (e.g., step-up verification only on high-risk thresholds) instead of binary compromise.",
+                "clarity": "Clear facilitation and documentation trail.",
+                "examples": "Runs a joint workshop with quantified conversion impact vs compliance penalty exposure."
+            },
+            "followUp": "How do you prevent scope creep after both stakeholders sign off on the BRD?"
         }
     ],
 
@@ -547,6 +577,21 @@ PART3_DATA = {
                 "examples": "Overhauling a technical interview loop that systematically penalized candidates from non-traditional or self-taught backgrounds."
             },
             "followUp": "How do you address skepticism from team members who mistakenly claim that intentional diversity efforts compromise engineering excellence?"
+        },
+        {
+            "id": "hr_mid_5",
+            "question": "Describe a situation where you realized halfway through a project that your initial approach was flawed. How did you communicate the pivot and keep delivery on track?",
+            "topic": "Adaptability & Ownership",
+            "questionType": "behavioral",
+            "level": "Mid Level",
+            "idealKeywords": ["self-awareness", "early escalation", "transparent communication", "root cause", "pivot plan", "stakeholder trust", "lessons learned"],
+            "rubric": {
+                "correctness": "Demonstrates ownership without blame-shifting and proactive course correction.",
+                "depth": "Explains how early warning signals were detected and how options were presented to stakeholders.",
+                "clarity": "Crisp STAR narrative.",
+                "examples": "Concrete project pivot with measurable recovery outcome."
+            },
+            "followUp": "What personal habit did you change afterward to catch flawed assumptions earlier?"
         }
     ],
 
@@ -730,6 +775,21 @@ PART3_DATA = {
                 "examples": "Refactoring a 200-line monolithic function into small, single-purpose reusable functions with unit tests."
             },
             "followUp": "What is code review etiquette and how should you respond when a senior engineer asks for significant changes to your pull request?"
+        },
+        {
+            "id": "gf_entry_5",
+            "question": "What is the difference between authentication and authorization, and how would you protect user passwords and session tokens in a web application you built?",
+            "topic": "Web Security Fundamentals",
+            "questionType": "conceptual",
+            "level": "Fresher / Entry",
+            "idealKeywords": ["authentication (Who are you)", "authorization (What can you do)", "password hashing (bcrypt/Argon2)", "salt", "HTTPS", "JWT / session cookie", "RBAC"],
+            "rubric": {
+                "correctness": "Accurately distinguishes AuthN vs AuthZ and explains salted one-way hashing.",
+                "depth": "Mentions never storing plaintext passwords, using HTTPS, and enforcing server-side role/ownership checks.",
+                "clarity": "Clear explanation with a practical login example.",
+                "examples": "References bcrypt hashing and checking user_id ownership on API endpoints."
+            },
+            "followUp": "Why is MD5 or plain SHA-256 unsafe for storing user passwords?"
         }
     ]
 }

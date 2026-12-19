@@ -1,8 +1,100 @@
-import { INTERVIEW_ROLES, QUESTION_BANK, PERSONAS, INTERVIEW_MODES, getQuestionsForRole, getDurationQuestionCount, getInterviewer, getInterviewerForRole, INTERVIEWERS } from '../data/questionBank.js';
+import { INTERVIEW_ROLES, QUESTION_BANK, PERSONAS, INTERVIEW_MODES, getQuestionsForRole, getDurationQuestionCount, normalizeQuestionText, getInterviewer, getInterviewerForRole, INTERVIEWERS } from '../data/questionBank.js';
 import { parseResumeFile } from './resumeParser.js';
 import { getAuthHeaders, API_BASE } from './auth.js';
 import { SpeechEngine } from './speechEngine.js';
 import { generateInterviewSessionId, requestInterviewFullscreen } from './focusMonitor.js';
+
+const SETUP_STATE_STORAGE_KEY = 'interviewiq_setup_state_v1';
+
+export function resolveSetupQuestions({
+  roleCategoryKey,
+  customRoleTitle = '',
+  level = 'Mid Level',
+  durationMinutes = 15,
+  questionSource = 'builtin',
+  resumeQuestions = [],
+  customQuestions = []
+} = {}) {
+  const targetCount = getDurationQuestionCount(durationMinutes);
+  const roleBankQuestions = getQuestionsForRole(roleCategoryKey, customRoleTitle, level, durationMinutes);
+
+  let seedQuestions = [];
+  if (questionSource === 'resume' && Array.isArray(resumeQuestions) && resumeQuestions.length > 0) {
+    seedQuestions = resumeQuestions;
+  } else if (questionSource === 'custom' && Array.isArray(customQuestions) && customQuestions.length > 0) {
+    seedQuestions = customQuestions;
+  } else {
+    return roleBankQuestions.slice(0, targetCount);
+  }
+
+  const resolved = [];
+  const seenIds = new Set();
+  const seenTexts = new Set();
+  for (const q of [...seedQuestions, ...roleBankQuestions]) {
+    if (resolved.length >= targetCount) break;
+    if (!q || !q.question) continue;
+    const textKey = normalizeQuestionText(q.question);
+    if ((!q.id || !seenIds.has(q.id)) && (!textKey || !seenTexts.has(textKey))) {
+      if (q.id) seenIds.add(q.id);
+      if (textKey) seenTexts.add(textKey);
+      resolved.push(q);
+    }
+  }
+  return resolved;
+}
+
+export function saveSetupState(stateObj) {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.setItem(SETUP_STATE_STORAGE_KEY, JSON.stringify({
+      userId: stateObj.userId || 'guest',
+      currentStep: [1, 2, 3].includes(stateObj.currentStep) ? stateObj.currentStep : 1,
+      selectedRoleId: stateObj.selectedRoleId || 'software_developer',
+      customRoleTitle: String(stateObj.customRoleTitle || '').slice(0, 120),
+      selectedLevel: stateObj.selectedLevel || 'Mid Level',
+      selectedMode: stateObj.selectedMode || 'practice',
+      selectedPersona: stateObj.selectedPersona || 'vikram',
+      timerMinutes: Number(stateObj.timerMinutes) > 0 ? Number(stateObj.timerMinutes) : 15,
+      answerMode: stateObj.answerMode === 'manual' ? 'manual' : 'auto',
+      saveRecording: stateObj.saveRecording !== false,
+      activeRoleFilter: stateObj.activeRoleFilter || 'engineering'
+    }));
+  } catch {}
+}
+
+export function loadSetupState(userId = 'guest') {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(SETUP_STATE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.userId !== (userId || 'guest')) return null;
+    const validRole = INTERVIEW_ROLES.some(r => r.id === parsed.selectedRoleId);
+    return {
+      currentStep: [1, 2, 3].includes(Number(parsed.currentStep)) ? Number(parsed.currentStep) : 1,
+      selectedRoleId: validRole ? parsed.selectedRoleId : 'software_developer',
+      customRoleTitle: typeof parsed.customRoleTitle === 'string' ? parsed.customRoleTitle : '',
+      selectedLevel: typeof parsed.selectedLevel === 'string' && parsed.selectedLevel ? parsed.selectedLevel : 'Mid Level',
+      selectedMode: typeof parsed.selectedMode === 'string' && parsed.selectedMode ? parsed.selectedMode : 'practice',
+      selectedPersona: typeof parsed.selectedPersona === 'string' && parsed.selectedPersona ? parsed.selectedPersona : 'vikram',
+      timerMinutes: Number.isFinite(Number(parsed.timerMinutes)) && Number(parsed.timerMinutes) > 0 ? Number(parsed.timerMinutes) : 15,
+      answerMode: parsed.answerMode === 'manual' ? 'manual' : 'auto',
+      saveRecording: parsed.saveRecording !== false,
+      activeRoleFilter: typeof parsed.activeRoleFilter === 'string' && parsed.activeRoleFilter ? parsed.activeRoleFilter : 'engineering'
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearSetupState() {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(SETUP_STATE_STORAGE_KEY);
+    }
+  } catch {}
+}
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -111,6 +203,20 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
     }
     if (initialConfig.projectName) assignedProject = initialConfig.projectName;
     if (initialConfig.persona) selectedPersona = initialConfig.persona;
+  } else {
+    const restored = loadSetupState(safeUser.id || 'guest');
+    if (restored) {
+      currentStep = restored.currentStep;
+      selectedRoleId = restored.selectedRoleId;
+      customRoleTitle = restored.customRoleTitle;
+      selectedLevel = normalizeSetupLevel(restored.selectedLevel);
+      selectedMode = restored.selectedMode;
+      selectedPersona = restored.selectedPersona;
+      timerMinutes = restored.timerMinutes;
+      answerMode = restored.answerMode;
+      saveRecording = restored.saveRecording;
+      activeRoleFilter = restored.activeRoleFilter;
+    }
   }
 
   const matchedFilterCat = ROLE_CATEGORIES.find(c => c.roleIds.includes(selectedRoleId));
@@ -175,6 +281,19 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
   }
 
   function render() {
+    saveSetupState({
+      userId: safeUser.id || 'guest',
+      currentStep,
+      selectedRoleId,
+      customRoleTitle,
+      selectedLevel,
+      selectedMode,
+      selectedPersona,
+      timerMinutes,
+      answerMode,
+      saveRecording,
+      activeRoleFilter
+    });
     const selectedRole = getSelectedRole();
     const isCustomRole = selectedRole.id === 'custom_role';
     const effectiveRoleName = isCustomRole ? (customRoleTitle.trim() || 'Custom Role') : selectedRole.title;
@@ -779,7 +898,15 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
    * STEP 3: READY TO BEGIN (ASK USER TO START INTERVIEW)
    */
   function renderStep3(selectedRole, effectiveRoleName) {
-    const questions = getQuestionsForRole(selectedRole.categoryKey, customRoleTitle, selectedLevel);
+    const questions = resolveSetupQuestions({
+      roleCategoryKey: selectedRole.categoryKey,
+      customRoleTitle,
+      level: selectedLevel,
+      durationMinutes: timerMinutes,
+      questionSource,
+      resumeQuestions: parsedResumeData?.generatedQuestions || [],
+      customQuestions: customQuestionList
+    });
     const activePersonaObj = getInterviewer(selectedPersona);
 
     return `
@@ -821,7 +948,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: #34d399; margin-bottom: 0.35rem;">Duration & Questions</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">⏱️</span>
-                <strong style="color: #fff; font-size: 0.92rem;">${getDurationQuestionCount(timerMinutes)} Qs • ${timerMinutes} Mins</strong>
+                <strong style="color: #fff; font-size: 0.92rem;">${questions.length} Qs • ${timerMinutes} Mins</strong>
               </div>
             </div>
 
@@ -1101,8 +1228,17 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
           : selectedRole.title;
 
         const targetCount = getDurationQuestionCount(timerMinutes);
+        const previewQuestions = resolveSetupQuestions({
+          roleCategoryKey: selectedRole.categoryKey,
+          customRoleTitle,
+          level: selectedLevel,
+          durationMinutes: timerMinutes,
+          questionSource,
+          resumeQuestions: parsedResumeData?.generatedQuestions || [],
+          customQuestions: customQuestionList
+        });
         launchBtn.disabled = true;
-        launchBtn.innerHTML = `<span>Calibrating ${targetCount} Questions...</span>`;
+        launchBtn.innerHTML = `<span>Calibrating ${previewQuestions.length} Questions...</span>`;
 
         // Request fullscreen while user-click activation is active; gracefully continues if unsupported/denied
         await requestInterviewFullscreen(document.documentElement);
@@ -1138,16 +1274,24 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
           console.info('Backend question preparation unavailable; engaging calibrated offline question bank:', e?.message);
         }
 
-        // 2. Client fallback if backend was unreachable or returned empty
+        // 2. Client fallback / padding if backend was unreachable or returned fewer than targetCount
         if (!questions || questions.length === 0) {
-          if (questionSource === 'resume' && parsedResumeData?.generatedQuestions?.length) {
-            questions = [...parsedResumeData.generatedQuestions].slice(0, targetCount);
-          } else if (questionSource === 'custom' && customQuestionList.length > 0) {
-            questions = [...customQuestionList].slice(0, targetCount);
-          } else {
-            questions = getQuestionsForRole(selectedRole.categoryKey, customRoleTitle, selectedLevel, timerMinutes);
+          questions = previewQuestions;
+        } else if (questions.length < targetCount) {
+          const seenIds = new Set(questions.map(q => q?.id).filter(Boolean));
+          const seenTexts = new Set(questions.map(q => normalizeQuestionText(q?.question)).filter(Boolean));
+          for (const fallbackQ of previewQuestions) {
+            if (questions.length >= targetCount) break;
+            const textKey = normalizeQuestionText(fallbackQ?.question);
+            if ((!fallbackQ?.id || !seenIds.has(fallbackQ.id)) && (!textKey || !seenTexts.has(textKey))) {
+              if (fallbackQ?.id) seenIds.add(fallbackQ.id);
+              if (textKey) seenTexts.add(textKey);
+              questions.push(fallbackQ);
+            }
           }
         }
+
+        clearSetupState();
 
         const setupPayload = {
           interviewId: generateInterviewSessionId(),

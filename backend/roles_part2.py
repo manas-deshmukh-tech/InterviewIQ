@@ -181,6 +181,21 @@ PART2_DATA = {
                 "examples": "Optimizing customer retention outreach where marketing incentive costs $20 and saved customer LTV is $500."
             },
             "followUp": "How do you convince executive leadership when an algorithmically optimal model creates uncomfortable brand reputational risks?"
+        },
+        {
+            "id": "ds_staff_3",
+            "question": "How do you detect and mitigate data drift, concept drift, and feedback loops in a production fraud-detection or recommendation model over time?",
+            "topic": "MLOps & Model Monitoring",
+            "questionType": "system_design",
+            "level": "Staff / Architect",
+            "idealKeywords": ["data drift", "concept drift", "Population Stability Index (PSI)", "KS test", "feedback loop", "shadow deployment", "ground-truth delay", "retraining trigger"],
+            "rubric": {
+                "correctness": "Distinguishes covariate/data drift from target/concept drift and outlines monitoring metrics.",
+                "depth": "Addresses delayed ground-truth labels, selection bias in feedback loops, and safe canary/shadow retraining.",
+                "clarity": "Structured monitoring-to-retraining pipeline.",
+                "examples": "Uses PSI on feature distributions and holds out randomized exploration traffic."
+            },
+            "followUp": "How do you decide between scheduled periodic retraining and drift-triggered retraining?"
         }
     ],
 
@@ -364,6 +379,21 @@ PART2_DATA = {
                 "examples": "Multi-agent code review workflow (Planner -> Coder -> Test Runner -> Critic)."
             },
             "followUp": "How do you prevent cyclic hallucination when an agent fails a unit test and keeps repeating the same broken patch?"
+        },
+        {
+            "id": "aiml_staff_3",
+            "question": "How do you design an evaluation harness and latency/cost optimization strategy for a production RAG pipeline serving 500 queries per second with strict citation accuracy?",
+            "topic": "RAG Evaluation & Inference Optimization",
+            "questionType": "system_design",
+            "level": "Staff / Architect",
+            "idealKeywords": ["hybrid retrieval (BM25 + dense)", "cross-encoder reranker", "faithfulness", "groundedness", "semantic caching", "KV cache", "quantization", "golden dataset"],
+            "rubric": {
+                "correctness": "Separates retrieval recall from generation faithfulness and optimizes both quality and latency.",
+                "depth": "Covers hybrid search, reranking, semantic caching, quantized serving (vLLM/AWQ), and regression evals.",
+                "clarity": "Clear architecture and evaluation metrics.",
+                "examples": "Measures Recall@K, MRR, and automated NLI citation checks on a golden benchmark."
+            },
+            "followUp": "How do you handle conflicting facts across multiple retrieved documents?"
         }
     ],
 
@@ -547,6 +577,21 @@ PART2_DATA = {
                 "examples": "Simulating a sophisticated nation-state APT group targeting source code repositories and payment rails."
             },
             "followUp": "How do you report the outcomes of a devastatingly successful Red Team operation to the Board of Directors without causing panic or scapegoating?"
+        },
+        {
+            "id": "sec_senior_4",
+            "question": "An automated alert indicates a compromised cloud IAM access key is enumerating S3 buckets and EC2 metadata. Walk through your live incident containment, forensic preservation, and eradication steps.",
+            "topic": "Cloud Incident Response",
+            "questionType": "troubleshooting",
+            "level": "Senior",
+            "idealKeywords": ["key revocation", "session invalidation", "CloudTrail", "blast radius", "forensic snapshot", "IMDSv2", "least privilege", "post-incident review"],
+            "rubric": {
+                "correctness": "Follows structured IR phases: contain without destroying evidence, scope blast radius, eradicate, recover.",
+                "depth": "Mentions revoking active STS sessions, preserving CloudTrail/VPC flow logs, and enforcing IMDSv2.",
+                "clarity": "Calm, ordered incident-commander response.",
+                "examples": "Applies explicit deny SCP/IAM policies before rotating credentials and auditing assumed roles."
+            },
+            "followUp": "Why is simply deleting an IAM user insufficient if temporary STS tokens were already issued?"
         }
     ]
 }

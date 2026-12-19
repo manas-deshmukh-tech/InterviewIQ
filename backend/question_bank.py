@@ -113,15 +113,25 @@ def normalize_level(level_str: Optional[str]) -> str:
             return v
     return "Mid Level"
 
-def get_duration_question_count(duration_minutes: int) -> int:
+def get_duration_question_count(duration_minutes: Any) -> int:
     """
     Calibrates target question count by duration:
-    - 5m: 3 questions (2-3)
-    - 15m: 5 questions (4-5)
-    - 30m: 9 questions (8-10)
-    - 45m: 13 questions (12-15)
+    - 5m: 3 questions
+    - 15m: 5 questions
+    - 30m: 9 questions
+    - 45m: 13 questions
+    Invalid/non-positive inputs default to 15m (5 questions); valid inputs are clamped to [5, 45].
     """
-    mins = int(duration_minutes) if duration_minutes else 15
+    try:
+        mins = int(duration_minutes) if duration_minutes is not None and not isinstance(duration_minutes, bool) else 15
+    except (TypeError, ValueError, OverflowError):
+        mins = 15
+
+    if mins <= 0:
+        mins = 15
+    else:
+        mins = max(5, min(45, mins))
+
     if mins <= 7:
         return 3
     elif mins <= 20:
@@ -216,26 +226,128 @@ def generate_custom_role_questions(role_title: str, level: str = "Mid Level", co
                 "examples": "Real project alignment scenario across diverse teams."
             },
             "followUp": "How do you convey complex technical constraints to non-technical business partners?"
-        }
-    ]
-
-    # Return up to requested count
-    while len(templates) < count:
-        templates.append({
-            "id": f"custom_{norm_level[:3].lower()}_{len(templates)+1}",
-            "question": f"What are the emerging trends and best practices currently shaping the {title} discipline, and how do you incorporate them into production workflows?",
-            "topic": "Innovation & Best Practices",
+        },
+        {
+            "id": f"custom_{norm_level[:3].lower()}_6",
+            "question": f"What testing strategy (unit, integration, end-to-end, and regression) do you enforce in a {title} project before shipping changes to production?",
+            "topic": "Testing & Quality Assurance",
+            "questionType": "practical",
+            "level": norm_level,
+            "idealKeywords": ["unit testing", "integration testing", "CI/CD gates", "test pyramid", "mocking", "regression suite"],
+            "rubric": {
+                "correctness": "Balances fast unit tests with targeted integration and end-to-end verification.",
+                "depth": "Addresses flaky tests, test isolation, and release confidence.",
+                "clarity": "Structured QA workflow.",
+                "examples": "Cites automated CI checks and bug-reproducing regression tests."
+            },
+            "followUp": "How do you decide what to mock versus test against real dependencies?"
+        },
+        {
+            "id": f"custom_{norm_level[:3].lower()}_7",
+            "question": f"In a {title} system, how do you design observability—logging, metrics, and alerting—so engineers detect failures before users report them?",
+            "topic": "Observability & Monitoring",
+            "questionType": "system_design",
+            "level": norm_level,
+            "idealKeywords": ["structured logging", "metrics", "SLOs", "alerting", "distributed tracing", "mean time to detect"],
+            "rubric": {
+                "correctness": "Covers logs, metrics, and traces with actionable alert thresholds.",
+                "depth": "Avoids alert fatigue by alerting on user-impacting SLO burn.",
+                "clarity": "Clear telemetry design.",
+                "examples": "Cites p95 latency alerts and correlation IDs."
+            },
+            "followUp": "How do you prevent sensitive user data from leaking into application logs?"
+        },
+        {
+            "id": f"custom_{norm_level[:3].lower()}_8",
+            "question": f"How do you approach data modeling, storage selection, and indexing trade-offs for a core workflow in {title}?",
+            "topic": "Data Modeling & Storage",
+            "questionType": "system_design",
+            "level": norm_level,
+            "idealKeywords": ["data modeling", "normalization", "indexing", "query patterns", "consistency", "migrations"],
+            "rubric": {
+                "correctness": "Matches access patterns and consistency guarantees to the chosen storage model.",
+                "depth": "Explains write amplification, index selectivity, and zero-downtime migrations.",
+                "clarity": "Concrete schema trade-offs.",
+                "examples": "Cites relational vs document trade-offs and composite indexes."
+            },
+            "followUp": "How would you evolve that schema safely once the table holds tens of millions of rows?"
+        },
+        {
+            "id": f"custom_{norm_level[:3].lower()}_9",
+            "question": f"What security practices—such as authentication, authorization, input validation, and secrets handling—are non-negotiable in your {title} work?",
+            "topic": "Security & Access Control",
+            "questionType": "practical",
+            "level": norm_level,
+            "idealKeywords": ["authentication", "authorization", "least privilege", "input validation", "secrets management", "OWASP"],
+            "rubric": {
+                "correctness": "Covers defense-in-depth across auth, validation, and secret hygiene.",
+                "depth": "Addresses server-side ownership checks and fail-closed defaults.",
+                "clarity": "Clear security checklist.",
+                "examples": "Cites parameterized queries, RBAC/IDOR checks, and environment secret rotation."
+            },
+            "followUp": "How do you audit third-party dependencies for supply-chain vulnerabilities?"
+        },
+        {
+            "id": f"custom_{norm_level[:3].lower()}_10",
+            "question": f"Tell me about a time in {title} when requirements were ambiguous or changed mid-sprint. How did you clarify scope and deliver a reliable increment?",
+            "topic": "Ambiguity & Scope Management",
+            "questionType": "behavioral",
+            "level": norm_level,
+            "idealKeywords": ["ambiguity", "clarifying questions", "MVP slicing", "iterative delivery", "risk mitigation", "stakeholder feedback"],
+            "rubric": {
+                "correctness": "Demonstrates structured discovery and incremental risk reduction.",
+                "depth": "Shows how assumptions were validated early with prototypes or spikes.",
+                "clarity": "Clear STAR narrative.",
+                "examples": "Concrete example of scoping an MVP under changing requirements."
+            },
+            "followUp": "How do you document agreed scope changes so the team stays aligned?"
+        },
+        {
+            "id": f"custom_{norm_level[:3].lower()}_11",
+            "question": f"How do you conduct code or design reviews as a {title} to raise engineering quality while keeping feedback constructive and timely?",
+            "topic": "Engineering Craft & Reviews",
+            "questionType": "behavioral",
+            "level": norm_level,
+            "idealKeywords": ["code review", "constructive feedback", "architecture review", "maintainability", "edge cases", "mentorship"],
+            "rubric": {
+                "correctness": "Focuses on correctness, edge cases, clarity, and respectful communication.",
+                "depth": "Distinguishes blocking correctness/security issues from minor style preferences.",
+                "clarity": "Practical review principles.",
+                "examples": "Cites catching a subtle concurrency or security bug during review."
+            },
+            "followUp": "How do you handle a disagreement over an architectural approach during review?"
+        },
+        {
+            "id": f"custom_{norm_level[:3].lower()}_12",
+            "question": f"When integrating external APIs or third-party services in a {title} application, how do you handle timeouts, retries, and partial failures?",
+            "topic": "Resilience & Integrations",
+            "questionType": "optimization",
+            "level": norm_level,
+            "idealKeywords": ["timeouts", "exponential backoff", "jitter", "circuit breaker", "idempotency", "graceful degradation"],
+            "rubric": {
+                "correctness": "Protects callers from cascading failures using bounded timeouts and backoff.",
+                "depth": "Explains retry storms, jitter, idempotency, and fallback UX.",
+                "clarity": "Ordered failure-handling design.",
+                "examples": "Cites circuit breakers or cached fallback responses during upstream outages."
+            },
+            "followUp": "Why can naive immediate retries make an upstream outage worse?"
+        },
+        {
+            "id": f"custom_{norm_level[:3].lower()}_13",
+            "question": f"What emerging tools, patterns, or automation practices in {title} have you evaluated recently, and how do you decide whether to adopt them in production?",
+            "topic": "Innovation & Technology Evaluation",
             "questionType": "conceptual",
             "level": norm_level,
-            "idealKeywords": [title, "emerging trends", "automation", "best practices", "continuous learning", "industry standards"],
+            "idealKeywords": [title, "technology evaluation", "automation", "proof of concept", "total cost of ownership", "production readiness"],
             "rubric": {
-                "correctness": f"Strong engagement with modern practices in {title}.",
-                "depth": "Critical evaluation of new tools versus established engineering patterns.",
-                "clarity": "Forward-looking yet grounded perspectives.",
-                "examples": "Cites concrete new libraries, tools, or methodologies."
+                "correctness": f"Evaluates modern {title} practices objectively against team and reliability needs.",
+                "depth": "Weighs operational maturity, learning curve, and maintenance burden over hype.",
+                "clarity": "Pragmatic adoption criteria.",
+                "examples": "Cites running a scoped pilot with measurable success criteria."
             },
-            "followUp": "How do you evaluate whether a new technology is mature enough for enterprise adoption?"
-        })
+            "followUp": "When is it better to stick with boring, proven technology over a newer alternative?"
+        }
+    ]
 
     return templates[:count]
 
@@ -370,20 +482,17 @@ def select_calibrated_questions(
     # 4. Seen questions from other levels
     prioritized_pool = unseen_exact_level + unseen_other_level + seen_exact_level + seen_other_level
 
-    # Step D: Fill remaining slots up to target_count
+    # Step D: Fill remaining slots up to target_count without duplicating questions
+    seen_texts = {compute_question_hash(q.get("question", "")) for q in selected_questions if q.get("question")}
     for q in prioritized_pool:
         if len(selected_questions) >= target_count:
             break
-        if q["id"] not in seen_ids:
+        q_hash = compute_question_hash(q.get("question", ""))
+        if q["id"] not in seen_ids and q_hash not in seen_texts:
             selected_questions.append(q)
             seen_ids.add(q["id"])
-
-    # Fallback guard: if pool is exhausted, duplicate safeguard
-    if len(selected_questions) < target_count and pool:
-        for q in pool:
-            if len(selected_questions) >= target_count:
-                break
-            selected_questions.append(q)
+            if q_hash:
+                seen_texts.add(q_hash)
 
     return selected_questions[:target_count]
 

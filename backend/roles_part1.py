@@ -181,6 +181,21 @@ PART1_DATA = {
                 "examples": "Demonstrates `tracemalloc.take_snapshot()` diffing and `objgraph.show_most_common_types()`."
             },
             "followUp": "How would you determine whether a leak originates in Python heap or an unmanaged C extension like NumPy or PyTorch?"
+        },
+        {
+            "id": "py_staff_3",
+            "question": "Compare Python's dataclasses, TypedDict, and Pydantic v2 models for high-throughput service boundaries. When does validation overhead matter, and how do you structure serialization cleanly?",
+            "topic": "Type Safety & Serialization",
+            "questionType": "conceptual",
+            "level": "Staff / Architect",
+            "idealKeywords": ["dataclasses", "TypedDict", "Pydantic v2", "pydantic-core", "runtime validation", "slots", "serialization overhead", "boundary validation"],
+            "rubric": {
+                "correctness": "Distinguishes static-only TypedDict, lightweight dataclasses, and runtime-validated Pydantic v2.",
+                "depth": "Explains Rust-backed pydantic-core validation, __slots__ memory savings, and validating at system edges vs hot inner loops.",
+                "clarity": "Pragmatic trade-off analysis.",
+                "examples": "Uses Pydantic at FastAPI request boundaries and slotted dataclasses internally."
+            },
+            "followUp": "How do you handle backward-compatible schema evolution across versioned Python API models?"
         }
     ],
 
@@ -364,6 +379,21 @@ PART1_DATA = {
                 "examples": "Illustrates MDC trace injection into Logback JSON format and OpenTelemetry Java agent."
             },
             "followUp": "How do you manage observability storage costs when tracing billions of spans per day without losing error traces?"
+        },
+        {
+            "id": "java_staff_3",
+            "question": "How do Java Virtual Threads (Project Loom) change concurrency architecture compared to reactive frameworks like WebFlux, and what pinning pitfalls must you avoid in production?",
+            "topic": "Concurrency & JVM Architecture",
+            "questionType": "system_design",
+            "level": "Staff / Architect",
+            "idealKeywords": ["Virtual Threads", "Project Loom", "carrier threads", "pinning", "synchronized block", "ReentrantLock", "structured concurrency", "blocking I/O"],
+            "rubric": {
+                "correctness": "Explains M:N scheduling of virtual threads onto carrier OS threads and why blocking I/O scales cheaply.",
+                "depth": "Identifies synchronized carrier-thread pinning, ThreadLocal memory bloat, and replacing synchronized with ReentrantLock.",
+                "clarity": "Clear comparison of thread-per-request vs reactive event loops.",
+                "examples": "References JDBC connection pool sizing and jdk.tracePinnedThreads diagnostics."
+            },
+            "followUp": "When would you still choose a bounded platform-thread pool over virtual threads?"
         }
     ],
 
@@ -547,6 +577,21 @@ PART1_DATA = {
                 "examples": "Implements automated Slack/PagerDuty alerts when daily ETL pipeline fails or row counts drop unexpectedly."
             },
             "followUp": "How do you calculate and demonstrate the business ROI of investing in data quality and governance tools?"
+        },
+        {
+            "id": "da_senior_4",
+            "question": "How do you design an A/B experiment and interpret its results when a product metric shows statistical significance (p < 0.05) but minimal practical business impact or novelty-effect bias?",
+            "topic": "Experimentation & Statistical Rigor",
+            "questionType": "practical",
+            "level": "Senior",
+            "idealKeywords": ["statistical significance", "practical significance", "minimum detectable effect (MDE)", "confidence interval", "novelty effect", "sample ratio mismatch (SRM)", "guardrail metrics"],
+            "rubric": {
+                "correctness": "Separates p-value from effect size and checks experiment validity before recommending rollout.",
+                "depth": "Addresses SRM checks, MDE power calculations, novelty decay over time, and guardrail metrics.",
+                "clarity": "Executive-ready decision framework.",
+                "examples": "Rejecting a 0.2% lift that degrades page latency or fails after week-2 novelty decay."
+            },
+            "followUp": "What do you do when your primary metric improves but a guardrail metric degrades?"
         }
     ]
 }
