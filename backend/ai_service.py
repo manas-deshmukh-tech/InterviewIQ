@@ -366,13 +366,20 @@ def validate_and_sanitize_ai_evaluation(
 
     # Attach delivery telemetry
     telemetry = telemetry or {}
-    pace_wpm = telemetry.get("avgPaceWpm", 135)
+    raw_pace = telemetry.get("avgPaceWpm")
+    pace_wpm = raw_pace if isinstance(raw_pace, (int, float)) and raw_pace > 0 else None
     fillers_count = telemetry.get("fillerWordsCount", 0)
     parsed["deliveryAnalysis"] = {
         "pace": {
             "wpm": pace_wpm,
-            "status": "Optimal" if 115 <= pace_wpm <= 165 else ("Fast" if pace_wpm > 165 else "Slow"),
-            "text": f"Cadence clocked at {pace_wpm} words per minute."
+            "status": (
+                "Not Measured" if pace_wpm is None
+                else ("Optimal" if 115 <= pace_wpm <= 165 else ("Fast" if pace_wpm > 165 else "Slow"))
+            ),
+            "text": (
+                "Spoken pace unavailable (typed or silent response)." if pace_wpm is None
+                else f"Cadence clocked at {pace_wpm} words per minute."
+            )
         },
         "fillers": {
             "count": fillers_count,

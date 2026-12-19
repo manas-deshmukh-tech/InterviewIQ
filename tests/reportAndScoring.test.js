@@ -230,9 +230,9 @@ describe('InterviewIQ — Report & Scoring Precision Test Suite', () => {
     });
 
     assert.ok(resultNoTelemetry);
-    assert.equal(typeof resultNoTelemetry.metrics.avgPaceWpm, 'number');
+    assert.equal(resultNoTelemetry.metrics.avgPaceWpm, null);
     assert.equal(typeof resultNoTelemetry.metrics.fillerWordsCount, 'number');
-    assert.equal(typeof resultNoTelemetry.metrics.responseDelaySec, 'number');
+    assert.equal(resultNoTelemetry.metrics.responseDelaySec, null);
     assert.ok(resultNoTelemetry.overallScore >= 60);
   });
 });

@@ -333,7 +333,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     illuminationScore: 88,
     framingScore: 92,
     stabilityScore: 90,
-    audioPresenceScore: 85,
+    audioPresenceScore: null,
     cameraActive: false,
     faceDetected: false,
     dominantState: 'Initializing...',
@@ -343,6 +343,9 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   };
 
   let demoCanvas = null;
+  let latestMicVolume = null;
+  let micVolumeSum = 0;
+  let micVolumeCount = 0;
   let demoCanvasCtx = null;
   let demoLastLuma = null;
   let demoTelemetryInterval = null;
@@ -671,8 +674,10 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       videoAnalysisData.engagedScore = faceResult.engagedScore;
       videoAnalysisData.detectionConfidence = faceResult.detectionConfidence;
 
-      // Audio presence
-      videoAnalysisData.audioPresenceScore = interviewState === 'RECORDING' ? (liveTranscript ? 92 : 82) : 78;
+      // Audio presence derived from aggregated live microphone volume samples when recording
+      videoAnalysisData.audioPresenceScore = (interviewState === 'RECORDING' && micVolumeCount > 0)
+        ? Math.round(micVolumeSum / micVolumeCount)
+        : null;
 
       updateVideoMetrics(faceResult);
     } catch (e) {
@@ -954,6 +959,9 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     setSpeechWarningState(container.querySelector('#demo-speech-warning'), '');
     focusMonitor.suppressTemporarily(8000);
 
+    latestMicVolume = null;
+    micVolumeSum = 0;
+    micVolumeCount = 0;
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
       onTranscriptUpdate: ({ transcript, rawTranscript, fillers }) => {
@@ -967,6 +975,13 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         if (fillerBadge) fillerBadge.textContent = `${fillers.length} fillers`;
       },
       onVolumeUpdate: (level) => {
+        if (typeof level === 'number' && Number.isFinite(level)) {
+          latestMicVolume = Math.max(0, Math.min(100, Math.round(level)));
+          micVolumeSum += latestMicVolume;
+          micVolumeCount += 1;
+        } else {
+          latestMicVolume = null;
+        }
         const bars = container.querySelectorAll('.demo-candidate-bar');
         bars.forEach((bar, i) => {
           const h = Math.min(28, Math.max(4, Math.round((level / 100) * 28 * (i % 2 === 0 ? 1 : 0.75))));
@@ -1012,6 +1027,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
   async function submitAnswer() {
     if (interviewState === 'EVALUATING') return;
+    const recordedAudioPresence = micVolumeCount > 0 ? Math.round(micVolumeSum / micVolumeCount) : null;
     interviewState = 'EVALUATING';
     speechPaused = false;
     speechWarning = '';
@@ -1028,13 +1044,21 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
     telemetry.rawTranscript = telemetry.rawTranscript || liveRawTranscript || spokenText;
     telemetry.transcript = effectiveText;
-    if (!effectiveText) {
+    if (!effectiveText || typedText) {
+      telemetry.rawTranscript = typedText || '';
+      telemetry.wordCount = effectiveText ? effectiveText.split(/\s+/).filter(Boolean).length : 0;
+      telemetry.durationSec = 0;
       telemetry.avgPaceWpm = 0;
       telemetry.fillerWordsCount = 0;
       telemetry.fillerWordsList = [];
+      telemetry.pausesCount = 0;
+      telemetry.responseDelaySec = null;
     }
 
-    telemetry.videoAnalysis = { ...videoAnalysisData };
+    telemetry.videoAnalysis = {
+      ...videoAnalysisData,
+      audioPresenceScore: recordedAudioPresence
+    };
 
     const evaluation = await evaluateAnswerAsync({
       questionObj: DEMO_QUESTIONS[currentQIndex],

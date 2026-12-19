@@ -78,6 +78,11 @@ export class SpeechEngine {
     this.answerStartTime = 0;
     this.answerEndTime = 0;
     this.rawTranscript = '';
+    this._silenceStartAt = 0;
+    this._hasDetectedVoice = false;
+    this._audioSilenceMonitoring = false;
+    this._silenceThreshold = 8;
+    this._pauseGapMs = 1600;
     this.recognizedTranscript = '';
     this.latestInterimRaw = '';
     this.latestInterimNormalized = '';
@@ -315,11 +320,6 @@ export class SpeechEngine {
     if (!this.firstWordTime) {
       this.firstWordTime = now;
     }
-
-    // Pause detection (> 1.6s of silence between words)
-    if (this.lastSpeechTimestamp && now - this.lastSpeechTimestamp > 1600) {
-      this.pauseEvents++;
-    }
     this.lastSpeechTimestamp = now;
 
     let interimRaw = '';
@@ -497,6 +497,9 @@ export class SpeechEngine {
       this.firstWordTime = 0;
       this.answerStartTime = 0;
       this.lastSpeechTimestamp = 0;
+      this._silenceStartAt = 0;
+      this._hasDetectedVoice = false;
+      this._audioSilenceMonitoring = false;
       this.audioChunks = [];
       this.recordedAudioBlob = null;
       if (this.recordedAudioUrl) {
@@ -863,6 +866,7 @@ export class SpeechEngine {
 
       const bufferLength = analyser.frequencyBinCount;
       const dataArray = new Uint8Array(bufferLength);
+      this._audioSilenceMonitoring = audioCtx.state !== 'suspended' && audioCtx.state !== 'closed';
 
       const updateVolume = () => {
         if (!this.isListening || this.audioContext !== audioCtx) {
@@ -870,6 +874,16 @@ export class SpeechEngine {
           audioCtx.close().catch(() => {});
           return;
         }
+        if (audioCtx.state === 'suspended' || audioCtx.state === 'closed') {
+          this._audioSilenceMonitoring = false;
+          if (audioCtx.state === 'suspended' && typeof requestAnimationFrame === 'function') {
+            this.volumeRafId = requestAnimationFrame(updateVolume);
+          } else {
+            this.volumeRafId = null;
+          }
+          return;
+        }
+        this._audioSilenceMonitoring = true;
         analyser.getByteFrequencyData(dataArray);
         let sum = 0;
         for (let i = 0; i < bufferLength; i++) {
@@ -877,6 +891,19 @@ export class SpeechEngine {
         }
         const average = sum / bufferLength;
         const normalized = Math.min(100, Math.round((average / 128) * 100));
+
+        // Actual vocal silence tracking via Web Audio RMS/energy threshold
+        const sampleNow = Date.now();
+        if (normalized >= this._silenceThreshold) {
+          this._hasDetectedVoice = true;
+          if (this._silenceStartAt > 0 && (sampleNow - this._silenceStartAt) > this._pauseGapMs) {
+            this.pauseEvents++;
+          }
+          this._silenceStartAt = 0;
+        } else if (this._hasDetectedVoice && this._silenceStartAt === 0) {
+          this._silenceStartAt = sampleNow;
+        }
+
         if (onVolumeUpdate) onVolumeUpdate(normalized);
         if (typeof requestAnimationFrame === 'function') {
           this.volumeRafId = requestAnimationFrame(updateVolume);
@@ -884,6 +911,7 @@ export class SpeechEngine {
       };
       updateVolume();
     } catch (e) {
+      this._audioSilenceMonitoring = false;
       console.warn('Web Audio volume meter unsupported:', e);
     }
   }
@@ -937,6 +965,9 @@ export class SpeechEngine {
     this.firstWordTime = 0;
     this.answerStartTime = 0;
     this.lastSpeechTimestamp = 0;
+    this._silenceStartAt = 0;
+    this._hasDetectedVoice = false;
+    this._audioSilenceMonitoring = false;
     if (this.recognition) {
       try { this.recognition.stop(); } catch (e) {}
     }
@@ -1012,17 +1043,28 @@ export class SpeechEngine {
       this.mediaStream = null;
     }
 
+    // Trailing silence measurement up to stop/pause timestamp when Web Audio monitoring is active
+    if (this._audioSilenceMonitoring && this._hasDetectedVoice && this._silenceStartAt > 0) {
+      if ((this.answerEndTime - this._silenceStartAt) > this._pauseGapMs) {
+        this.pauseEvents++;
+      }
+    }
+    this._silenceStartAt = 0;
+    this._audioSilenceMonitoring = false;
+    this.lastSpeechTimestamp = 0;
+
     const currentTranscript = (this.recognizedTranscript || '').trim();
     const currentRawTranscript = (this.rawTranscript || '').trim();
     const durationSec = Math.max(1, ((this.answerEndTime - (this.firstWordTime || this.questionStartTime || this.answerEndTime)) / 1000));
-    const responseDelaySec = this.firstWordTime && this.questionStartTime
-      ? ((this.firstWordTime - this.questionStartTime) / 1000)
-      : 2.5;
+    const responseDelaySec = (this.firstWordTime && this.questionStartTime)
+      ? parseFloat(((this.firstWordTime - this.questionStartTime) / 1000).toFixed(1))
+      : null;
 
     const words = currentTranscript.split(/\s+/).filter(Boolean);
     const wordCount = words.length;
     const avgPaceWpm = Math.round((wordCount / (durationSec / 60))) || 0;
     const fillerWords = [...this.fillerWordsLog];
+    const pausesCount = this.pauseEvents;
     const audioUrl = this.recordedAudioUrl;
     const audioMimeType = this.recordedAudioMimeType || '';
 
@@ -1036,6 +1078,7 @@ export class SpeechEngine {
       this.latestInterimNormalized = '';
       this.fillerWordsLog = [];
       this.pauseEvents = 0;
+      this._hasDetectedVoice = false;
       this.audioChunks = [];
       this.firstWordTime = 0;
       this.recordedAudioUrl = null;
@@ -1046,11 +1089,11 @@ export class SpeechEngine {
       rawTranscript: currentRawTranscript,
       wordCount,
       durationSec: Math.round(durationSec),
-      responseDelaySec: parseFloat(responseDelaySec.toFixed(1)),
+      responseDelaySec,
       avgPaceWpm,
       fillerWordsCount: fillerWords.length,
       fillerWordsList: Array.from(new Set(fillerWords)),
-      pausesCount: this.pauseEvents,
+      pausesCount,
       audioUrl,
       audioMimeType,
       lang: this.recognitionLang

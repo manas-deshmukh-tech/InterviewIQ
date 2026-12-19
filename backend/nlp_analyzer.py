@@ -134,7 +134,7 @@ class NLPInterviewAnalyzer:
 
         # 2. Delivery & Telemetry Evaluation
         telemetry = delivery_telemetry or {}
-        pace_eval = self._evaluate_pace(telemetry.get("avgPaceWpm", 135))
+        pace_eval = self._evaluate_pace(telemetry.get("avgPaceWpm"))
         filler_eval = self._evaluate_fillers(telemetry.get("fillerWordsCount", 0), word_count)
 
         # 3. Handle strictly Off-Topic Responses (talking about movies, food, cricket)
@@ -689,7 +689,9 @@ class NLPInterviewAnalyzer:
             "tentativeTokensFound": tentative_count
         }
 
-    def _evaluate_pace(self, wpm: float) -> Dict[str, Any]:
+    def _evaluate_pace(self, wpm: Optional[float]) -> Dict[str, Any]:
+        if wpm is None or not isinstance(wpm, (int, float)) or wpm <= 0:
+            return {"status": "Not Measured", "tone": "neutral", "wpm": None, "text": "Spoken pace unavailable (typed or silent response)."}
         if 120 <= wpm <= 165:
             return {"status": "Ideal Cadence", "tone": "success", "wpm": round(wpm, 1), "text": f"{round(wpm, 1)} WPM represents optimal clarity and interview confidence."}
         elif wpm < 120:

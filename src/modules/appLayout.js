@@ -378,7 +378,8 @@ export function renderAppLayout(container, {
                     const latest = series.latestAttempt;
                     const score = series.latestScore;
                     const scoreColor = score >= 80 ? '#10b981' : (score >= 60 ? '#f59e0b' : '#ef4444');
-                    const wpm = series.latestMetrics?.avgPaceWpm || 135;
+                    const wpm = series.latestMetrics?.avgPaceWpm ?? null;
+                    const wpmLabel = (typeof wpm === 'number' && wpm > 0) ? `${wpm} WPM` : '—';
                     const fillers = series.latestMetrics?.fillerWordsCount || 0;
                     const formattedDate = new Date(series.latestDate).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 
@@ -402,7 +403,7 @@ export function renderAppLayout(container, {
                             </span>
                           </td>
                           <td style="padding: 0.85rem 0.6rem; font-size: 0.78rem; color: var(--text-secondary);">
-                            ${wpm} WPM • ${fillers} fillers
+                            ${wpmLabel} • ${fillers} fillers
                           </td>
                           <td style="padding: 0.85rem 0.6rem; text-align: right;">
                             <button type="button" class="btn btn-secondary btn-sm view-report-btn" data-id="${latest.id}" style="padding: 0.35rem 0.85rem; font-size: 0.78rem; font-weight: 600;">
@@ -469,7 +470,8 @@ export function renderAppLayout(container, {
                                 const attScore = getSessionScore(att);
                                 const attScoreColor = attScore >= 80 ? '#10b981' : (attScore >= 60 ? '#f59e0b' : '#ef4444');
                                 const attDateStr = new Date(att.date || att.created_at || att.report?.date || 0).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-                                const attWpm = att.metrics?.avgPaceWpm || att.report?.metrics?.avgPaceWpm || 135;
+                                const attWpm = att.metrics?.avgPaceWpm ?? att.report?.metrics?.avgPaceWpm ?? null;
+                                const attWpmLabel = (typeof attWpm === 'number' && attWpm > 0) ? `${attWpm} WPM` : '—';
                                 const attFillers = att.metrics?.fillerWordsCount ?? att.report?.metrics?.fillerWordsCount ?? 0;
 
                                 return `
@@ -482,7 +484,7 @@ export function renderAppLayout(container, {
 
                                     <div style="display: flex; align-items: center; gap: 1.25rem;">
                                       <div style="font-size: 0.78rem; color: var(--text-secondary);">
-                                        ${attWpm} WPM • ${attFillers} fillers
+                                        ${attWpmLabel} • ${attFillers} fillers
                                       </div>
                                       <div style="font-weight: 800; font-size: 0.92rem; color: ${attScoreColor}; min-width: 45px; text-align: right;">
                                         ${attScore}%

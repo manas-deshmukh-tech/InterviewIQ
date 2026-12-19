@@ -250,7 +250,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     illuminationScore: 88,
     framingScore: 92,
     stabilityScore: null,
-    audioPresenceScore: 85,
+    audioPresenceScore: null,
     cameraActive: false,
     faceDetected: false,
     state: 'INITIALIZING',
@@ -261,6 +261,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   };
 
   let activeFollowUpText = recovery?.activeFollowUpText || null;
+  let latestMicVolume = null;
+  let micVolumeSum = 0;
+  let micVolumeCount = 0;
   let videoCanvas = null;
   let videoCanvasCtx = null;
   let lastFrameLuma = null;
@@ -451,8 +454,10 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       videoAnalysisData.engagedScore = faceResult.engagedScore;
       videoAnalysisData.detectionConfidence = faceResult.detectionConfidence;
 
-      // Audio presence
-      videoAnalysisData.audioPresenceScore = interviewState === 'RECORDING' ? (liveTranscript ? 92 : 82) : 78;
+      // Audio presence derived from aggregated live microphone volume samples when recording
+      videoAnalysisData.audioPresenceScore = (interviewState === 'RECORDING' && micVolumeCount > 0)
+        ? Math.round(micVolumeSum / micVolumeCount)
+        : null;
 
       updateVideoMetrics(faceResult);
     } catch (e) {
@@ -638,6 +643,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     setSpeechWarningState(container.querySelector('#active-speech-warning'), '');
     focusMonitor.suppressTemporarily(8000);
 
+    latestMicVolume = null;
+    micVolumeSum = 0;
+    micVolumeCount = 0;
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
       saveRecording: setupConfig.saveRecording !== false,
@@ -660,6 +668,13 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         }
       },
       onVolumeUpdate: (level) => {
+        if (typeof level === 'number' && Number.isFinite(level)) {
+          latestMicVolume = Math.max(0, Math.min(100, Math.round(level)));
+          micVolumeSum += latestMicVolume;
+          micVolumeCount += 1;
+        } else {
+          latestMicVolume = null;
+        }
         const bars = container.querySelectorAll('.active-candidate-bar');
         bars.forEach((bar, i) => {
           const h = Math.min(28, Math.max(4, Math.round((level / 100) * 28 * (i % 2 === 0 ? 1 : 0.75))));
@@ -705,6 +720,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
   async function submitCandidateAnswer() {
     if (interviewState === 'EVALUATING') return;
+    const recordedAudioPresence = micVolumeCount > 0 ? Math.round(micVolumeSum / micVolumeCount) : null;
     interviewState = 'EVALUATING';
     speechPaused = false;
     speechWarning = '';
@@ -721,13 +737,21 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
     telemetry.rawTranscript = telemetry.rawTranscript || liveRawTranscript || spokenText;
     telemetry.transcript = effectiveText;
-    if (!effectiveText) {
+    if (!effectiveText || typedText) {
+      telemetry.rawTranscript = typedText || '';
+      telemetry.wordCount = effectiveText ? effectiveText.split(/\s+/).filter(Boolean).length : 0;
+      telemetry.durationSec = 0;
       telemetry.avgPaceWpm = 0;
       telemetry.fillerWordsCount = 0;
       telemetry.fillerWordsList = [];
+      telemetry.pausesCount = 0;
+      telemetry.responseDelaySec = null;
     }
 
-    telemetry.videoAnalysis = { ...videoAnalysisData };
+    telemetry.videoAnalysis = {
+      ...videoAnalysisData,
+      audioPresenceScore: recordedAudioPresence
+    };
 
     const currentQ = setupConfig.questions[currentQIndex];
     const evaluation = await evaluateAnswerAsync({
@@ -805,8 +829,12 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     let avgClarity = 0;
     let avgExamples = 0;
     let totalFillers = 0;
-    let avgDelay = 0;
-    let avgPace = 0;
+    let totalPauses = 0;
+    const fillerWordsSet = new Set();
+    let delaySum = 0;
+    let delayCount = 0;
+    let paceSum = 0;
+    let paceCount = 0;
 
     const count = roundAnswers.length || 1;
     roundAnswers.forEach(ans => {
@@ -815,9 +843,22 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       avgDepth += ans.evaluation.metrics.depth;
       avgClarity += ans.evaluation.metrics.clarity;
       avgExamples += ans.evaluation.metrics.examples;
-      totalFillers += ans.evaluation.metrics.fillerWordsCount || 0;
-      avgDelay += ans.evaluation.metrics.responseDelaySec || 2;
-      avgPace += ans.evaluation.metrics.avgPaceWpm || 135;
+      totalFillers += ans.evaluation.metrics.fillerWordsCount ?? ans.telemetry?.fillerWordsCount ?? 0;
+      totalPauses += ans.telemetry?.pausesCount ?? ans.evaluation.metrics.pausesCount ?? 0;
+      const ansFillers = ans.telemetry?.fillerWordsList || ans.evaluation.metrics.fillerWordsList || [];
+      ansFillers.forEach(w => { if (w) fillerWordsSet.add(w); });
+
+      const ansDelay = ans.telemetry?.responseDelaySec ?? ans.evaluation.metrics.responseDelaySec;
+      if (typeof ansDelay === 'number' && Number.isFinite(ansDelay)) {
+        delaySum += ansDelay;
+        delayCount += 1;
+      }
+
+      const ansPace = ans.telemetry?.avgPaceWpm ?? ans.evaluation.metrics.avgPaceWpm;
+      if (typeof ansPace === 'number' && Number.isFinite(ansPace) && ansPace > 0) {
+        paceSum += ansPace;
+        paceCount += 1;
+      }
     });
 
     const proctoringSummary = faceEngine.getSessionSummary();
@@ -855,11 +896,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         depth: Math.round(avgDepth / count),
         clarity: Math.round(avgClarity / count),
         examples: Math.round(avgExamples / count),
-        responseDelaySec: parseFloat((avgDelay / count).toFixed(1)),
-        avgPaceWpm: Math.round(avgPace / count),
+        responseDelaySec: delayCount > 0 ? parseFloat((delaySum / delayCount).toFixed(1)) : null,
+        avgPaceWpm: paceCount > 0 ? Math.round(paceSum / paceCount) : 0,
         fillerWordsCount: totalFillers,
-        fillerWordsList: ['um', 'like', 'basically'],
-        pausesCount: Math.round(count * 2)
+        fillerWordsList: Array.from(fillerWordsSet),
+        pausesCount: totalPauses
       },
       questionsCount: count,
       answers: roundAnswers,
