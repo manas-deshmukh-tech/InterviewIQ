@@ -1148,6 +1148,7 @@ export function renderFaceBoundingBoxes(videoBoxEl, analysis) {
         renderFaceBoundingBoxes(videoBoxEl, videoBoxEl._lastFaceAnalysis);
       }
     });
+    videoBoxEl._resizeObserver = ro;
     ro.observe(videoBoxEl);
   }
 
@@ -1231,6 +1232,18 @@ export function renderFaceBoundingBoxes(videoBoxEl, analysis) {
  * Creates and updates the sleek floating Face Alert banner on a video container.
  * Completely responsive and immediate.
  */
+export function cleanupFaceBoundingBoxes(videoBoxEl) {
+  if (!videoBoxEl) return;
+  if (videoBoxEl._resizeObserver && typeof videoBoxEl._resizeObserver.disconnect === 'function') {
+    try { videoBoxEl._resizeObserver.disconnect(); } catch {}
+  }
+  videoBoxEl._resizeObserver = null;
+  videoBoxEl._hasResizeListener = false;
+  videoBoxEl._lastFaceAnalysis = null;
+  const boxLayer = videoBoxEl.querySelector?.('.face-detection-bounding-layer');
+  if (boxLayer) boxLayer.remove();
+}
+
 export function renderFaceAlertOverlay(videoBoxEl, analysis) {
   if (!videoBoxEl) return;
   const doc = typeof document !== 'undefined' ? document : videoBoxEl.ownerDocument;

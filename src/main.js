@@ -1035,7 +1035,7 @@ export function renderApp() {
     }
     document.body.classList.remove('logged-in-app');
     document.documentElement.classList.remove('logged-in-app');
-    renderFeedbackReport(
+    viewCleanup.set(renderFeedbackReport(
       appContainer,
       state.activeReport,
       () => {
@@ -1054,7 +1054,7 @@ export function renderApp() {
         state.currentView = 'dashboard';
         renderApp();
       }
-    );
+    ));
   } else {
     document.body.classList.remove('logged-in-app');
     document.documentElement.classList.remove('logged-in-app');

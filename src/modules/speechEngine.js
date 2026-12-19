@@ -10,6 +10,37 @@ import {
   writeSpeechLangPref
 } from './speechTranscriptNormalizer.js';
 
+const AUDIO_MIME_CANDIDATES = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/mp4;codecs=mp4a.40.2',
+  'audio/mp4',
+  'audio/aac',
+  'audio/ogg;codecs=opus'
+];
+
+export function selectSupportedAudioMimeType(MediaRecorderCtor = typeof MediaRecorder !== 'undefined' ? MediaRecorder : null) {
+  if (!MediaRecorderCtor || typeof MediaRecorderCtor.isTypeSupported !== 'function') {
+    return '';
+  }
+  for (const candidate of AUDIO_MIME_CANDIDATES) {
+    try {
+      if (MediaRecorderCtor.isTypeSupported(candidate)) {
+        return candidate;
+      }
+    } catch {}
+  }
+  return '';
+}
+
+export function getAudioFileExtension(mimeType = '') {
+  const normalized = String(mimeType || '').toLowerCase();
+  if (normalized.includes('mp4') || normalized.includes('m4a')) return 'mp4';
+  if (normalized.includes('aac')) return 'aac';
+  if (normalized.includes('ogg')) return 'ogg';
+  return 'webm';
+}
+
 export class SpeechEngine {
   constructor() {
     this.synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
@@ -36,6 +67,10 @@ export class SpeechEngine {
     this.audioChunks = [];
     this.recordedAudioBlob = null;
     this.recordedAudioUrl = null;
+    this.recordedAudioMimeType = '';
+    this._createdObjectUrls = new Set();
+    this._mediaRecorderStopPromise = null;
+    this._mediaRecorderStopResolve = null;
 
     // Delivery Telemetry Variables
     this.questionStartTime = 0;
@@ -348,7 +383,29 @@ export class SpeechEngine {
     }
   }
 
-  _releaseAudioCapture() {
+  _trackObjectUrl(url) {
+    if (url) this._createdObjectUrls.add(url);
+    return url;
+  }
+
+  revokeRecordedAudioUrl(url) {
+    if (!url || typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return;
+    try {
+      URL.revokeObjectURL(url);
+    } catch {}
+    this._createdObjectUrls.delete(url);
+    if (this.recordedAudioUrl === url) {
+      this.recordedAudioUrl = null;
+    }
+  }
+
+  revokeAllObjectUrls() {
+    for (const url of Array.from(this._createdObjectUrls)) {
+      this.revokeRecordedAudioUrl(url);
+    }
+  }
+
+  _releaseAudioCapture({ preserveStream = false } = {}) {
     if (this.volumeRafId && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this.volumeRafId);
       this.volumeRafId = null;
@@ -357,7 +414,13 @@ export class SpeechEngine {
       try { this.mediaRecorder.stop(); } catch (e) {}
     }
     this.mediaRecorder = null;
-    if (this.mediaStream) {
+    if (this._mediaRecorderStopResolve) {
+      const resolveStop = this._mediaRecorderStopResolve;
+      this._mediaRecorderStopResolve = null;
+      this._mediaRecorderStopPromise = null;
+      resolveStop();
+    }
+    if (!preserveStream && this.mediaStream) {
       try { this.mediaStream.getTracks().forEach(t => t.stop()); } catch (e) {}
       this.mediaStream = null;
     }
@@ -409,7 +472,8 @@ export class SpeechEngine {
     onVolumeUpdate,
     onStateChange,
     onError,
-    preserveTranscript = false
+    preserveTranscript = false,
+    saveRecording = true
   } = {}) {
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
@@ -421,7 +485,8 @@ export class SpeechEngine {
     }
 
     const epoch = ++this._sessionEpoch;
-    this._releaseAudioCapture();
+    const hasPrewarmedStream = this.hasLiveAudioStream();
+    this._releaseAudioCapture({ preserveStream: hasPrewarmedStream });
 
     if (!preserveTranscript) {
       this.rawTranscript = '';
@@ -434,7 +499,11 @@ export class SpeechEngine {
       this.lastSpeechTimestamp = 0;
       this.audioChunks = [];
       this.recordedAudioBlob = null;
+      if (this.recordedAudioUrl) {
+        this.revokeRecordedAudioUrl(this.recordedAudioUrl);
+      }
       this.recordedAudioUrl = null;
+      this.recordedAudioMimeType = '';
     }
 
     this.latestInterimRaw = '';
@@ -481,29 +550,6 @@ export class SpeechEngine {
           return;
         }
         this.mediaStream = stream;
-
-        if (typeof MediaRecorder !== 'undefined') {
-          this.mediaRecorder = new MediaRecorder(stream);
-          this.mediaRecorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) this.audioChunks.push(e.data);
-          };
-          this.mediaRecorder.onstop = () => {
-            if (this.audioChunks.length > 0 && typeof Blob !== 'undefined') {
-              this.recordedAudioBlob = new Blob(this.audioChunks, { type: 'audio/webm' });
-              if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-                this.recordedAudioUrl = URL.createObjectURL(this.recordedAudioBlob);
-              }
-            }
-            if (this.mediaStream === stream) {
-              this.mediaStream = null;
-            }
-            if (stream) stream.getTracks().forEach(t => t.stop());
-          };
-          this.mediaRecorder.start();
-        }
-
-        // Audio analysis for volume levels
-        this.setupAudioAnalysis(stream, onVolumeUpdate);
       } catch (e) {
         console.warn('Microphone access denied or unavailable:', e);
         const errName = String(e?.name || '');
@@ -531,6 +577,65 @@ export class SpeechEngine {
           return;
         }
       }
+    }
+
+    if (stream && this.isListening && this.shouldKeepListening && !this.isStopping && epoch === this._sessionEpoch) {
+      if (saveRecording !== false && typeof MediaRecorder !== 'undefined' && (!this.mediaRecorder || this.mediaRecorder.state === 'inactive')) {
+        try {
+          const selectedMime = selectSupportedAudioMimeType(MediaRecorder);
+          const recorder = selectedMime
+            ? new MediaRecorder(stream, { mimeType: selectedMime })
+            : new MediaRecorder(stream);
+          this.mediaRecorder = recorder;
+          this.recordedAudioMimeType = recorder.mimeType || selectedMime || 'audio/webm';
+          this._mediaRecorderStopPromise = new Promise((resolve) => {
+            this._mediaRecorderStopResolve = resolve;
+          });
+          recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) this.audioChunks.push(e.data);
+          };
+          recorder.onerror = () => {
+            if (this._mediaRecorderStopResolve) {
+              const resolveStop = this._mediaRecorderStopResolve;
+              this._mediaRecorderStopResolve = null;
+              resolveStop();
+            }
+          };
+          recorder.onstop = () => {
+            try {
+              if (this.audioChunks.length > 0 && typeof Blob !== 'undefined') {
+                const resolvedMime = recorder.mimeType || selectedMime || this.recordedAudioMimeType || 'audio/webm';
+                this.recordedAudioMimeType = resolvedMime;
+                this.recordedAudioBlob = new Blob(this.audioChunks, { type: resolvedMime });
+                if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+                  this.recordedAudioUrl = this._trackObjectUrl(URL.createObjectURL(this.recordedAudioBlob));
+                }
+              }
+            } finally {
+              if (this.mediaStream === stream) {
+                this.mediaStream = null;
+              }
+              if (stream) {
+                try { stream.getTracks().forEach(t => t.stop()); } catch {}
+              }
+              if (this._mediaRecorderStopResolve) {
+                const resolveStop = this._mediaRecorderStopResolve;
+                this._mediaRecorderStopResolve = null;
+                resolveStop();
+              }
+            }
+          };
+          recorder.start();
+        } catch (recErr) {
+          console.warn('MediaRecorder initialization skipped:', recErr);
+          this.mediaRecorder = null;
+          this._mediaRecorderStopPromise = null;
+          this._mediaRecorderStopResolve = null;
+        }
+      }
+
+      // Audio analysis for volume levels (initializes for both newly acquired and pre-warmed streams)
+      this.setupAudioAnalysis(stream, onVolumeUpdate);
     }
 
     // 2. Speech-to-text recognition
@@ -828,12 +933,14 @@ export class SpeechEngine {
     this.audioChunks = [];
     this.recordedAudioBlob = null;
     this.recordedAudioUrl = null;
+    this.recordedAudioMimeType = '';
     this.firstWordTime = 0;
     this.answerStartTime = 0;
+    this.lastSpeechTimestamp = 0;
     if (this.recognition) {
       try { this.recognition.stop(); } catch (e) {}
     }
-    this._releaseAudioCapture();
+    this._releaseAudioCapture({ preserveStream: false });
   }
 
   async _finishRecording({ preserveTranscript = false } = {}) {
@@ -885,10 +992,20 @@ export class SpeechEngine {
     this.commitPendingInterim();
 
     if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      const stopWait = this._mediaRecorderStopPromise;
+      let stopTimeoutId = null;
+      const timeoutPromise = new Promise((resolve) => {
+        stopTimeoutId = setTimeout(resolve, 350);
+      });
       try {
         this.mediaRecorder.stop();
-      } catch (e) {}
-    } else if (this.mediaStream) {
+        if (stopWait) {
+          await Promise.race([stopWait, timeoutPromise]);
+        }
+      } catch (e) {} finally {
+        if (stopTimeoutId) clearTimeout(stopTimeoutId);
+      }
+    } else if (!preserveTranscript && this.mediaStream) {
       try {
         this.mediaStream.getTracks().forEach(t => t.stop());
       } catch (e) {}
@@ -907,6 +1024,9 @@ export class SpeechEngine {
     const avgPaceWpm = Math.round((wordCount / (durationSec / 60))) || 0;
     const fillerWords = [...this.fillerWordsLog];
     const audioUrl = this.recordedAudioUrl;
+    const audioMimeType = this.recordedAudioMimeType || '';
+
+    this._releaseAudioCapture({ preserveStream: preserveTranscript });
 
     if (!preserveTranscript) {
       // CRITICAL RESET: Wipe transcript buffer immediately so previous answers NEVER leak to the next question
@@ -918,6 +1038,7 @@ export class SpeechEngine {
       this.pauseEvents = 0;
       this.audioChunks = [];
       this.firstWordTime = 0;
+      this.recordedAudioUrl = null;
     }
 
     return {
@@ -931,6 +1052,7 @@ export class SpeechEngine {
       fillerWordsList: Array.from(new Set(fillerWords)),
       pausesCount: this.pauseEvents,
       audioUrl,
+      audioMimeType,
       lang: this.recognitionLang
     };
   }

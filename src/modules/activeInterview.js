@@ -3,7 +3,7 @@ import { escapeHtml } from './dashboardAnalytics.js';
 import { SUPPORTED_SPEECH_LANGS } from './speechTranscriptNormalizer.js';
 import { evaluateAnswer, evaluateAnswerAsync } from './scoringEngine.js';
 import { PERSONAS, getInterviewer } from '../data/questionBank.js';
-import { FaceAnalysisEngine, renderFaceAlertOverlay } from './faceAnalysisEngine.js';
+import { FaceAnalysisEngine, renderFaceAlertOverlay, cleanupFaceBoundingBoxes } from './faceAnalysisEngine.js';
 import {
   renderTelemetryMetricsHTML,
   renderSpeechLangOptionsHTML,
@@ -555,6 +555,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       telemetryInterval = null;
     }
     const videoEl = container.querySelector('#active-webcam-video');
+    cleanupFaceBoundingBoxes(container.querySelector('#active-webcam-box'));
     stopAndClearMediaStream(videoStream, videoEl);
     videoStream = null;
     webcamInitPromise = null;
@@ -639,6 +640,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
+      saveRecording: setupConfig.saveRecording !== false,
       onTranscriptUpdate: ({ transcript, rawTranscript, fillers, pauses }) => {
         liveTranscript = transcript;
         liveRawTranscript = rawTranscript || transcript;

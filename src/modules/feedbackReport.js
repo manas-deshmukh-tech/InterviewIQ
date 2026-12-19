@@ -2,6 +2,7 @@ import confetti from 'canvas-confetti';
 import { escapeHtml } from './dashboardAnalytics.js';
 import { getSessionScore } from './interviewGrouping.js';
 import { fetchInterviewFocusEvents, renderFocusMonitoringSectionHtml } from './focusMonitor.js';
+import { getAudioFileExtension } from './speechEngine.js';
 
 export function renderFeedbackReport(container, rawReport, onReturnHome, onRetakeInterview) {
   const nested = (rawReport && typeof rawReport.report === 'object') ? rawReport.report : {};
@@ -82,6 +83,17 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
   // Authentic Audio Recording verification:
   // Only accept non-empty string URLs starting with http, https, blob, or data
   const candidateAudioUrl = report?.audioUrl || answers.map(a => a.telemetry?.audioUrl || a.audioUrl).filter(u => typeof u === 'string' && u.length > 0 && /^(https?|blob|data):/i.test(u)).pop() || null;
+  const candidateAudioMimeType = report?.audioMimeType || answers.map(a => a.telemetry?.audioMimeType || a.audioMimeType).filter(Boolean).pop() || '';
+  const revokeReportAudioUrls = () => {
+    if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return;
+    const urls = new Set(
+      [report?.audioUrl, ...answers.map(a => a.telemetry?.audioUrl || a.audioUrl)]
+        .filter(u => typeof u === 'string' && u.startsWith('blob:'))
+    );
+    for (const url of urls) {
+      try { URL.revokeObjectURL(url); } catch {}
+    }
+  };
 
   // Tab state: number (0 to answers.length - 1) or 'all'
   let selectedTab = 0;
@@ -762,6 +774,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
     const returnBtn = container.querySelector('#return-dashboard-btn');
     if (returnBtn) {
       returnBtn.addEventListener('click', () => {
+        revokeReportAudioUrls();
         if (onReturnHome) onReturnHome();
       });
     }
@@ -769,6 +782,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
     const retakeBtn = container.querySelector('#retake-interview-btn');
     if (retakeBtn) {
       retakeBtn.addEventListener('click', () => {
+        revokeReportAudioUrls();
         if (onRetakeInterview) {
           onRetakeInterview({
             parentAttemptId: report.id,
@@ -799,7 +813,8 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
         try {
           const a = document.createElement('a');
           a.href = candidateAudioUrl;
-          a.download = `${report.category || 'interview'}_recording.webm`;
+          const ext = getAudioFileExtension(candidateAudioMimeType);
+          a.download = `${report.category || 'interview'}_recording.${ext}`;
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
@@ -833,4 +848,8 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
       }
     });
   }
+
+  return {
+    cleanup: revokeReportAudioUrls
+  };
 }

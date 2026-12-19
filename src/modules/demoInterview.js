@@ -2,7 +2,7 @@ import { SpeechEngine } from './speechEngine.js';
 import { escapeHtml } from './dashboardAnalytics.js';
 import { SUPPORTED_SPEECH_LANGS } from './speechTranscriptNormalizer.js';
 import { evaluateAnswer, evaluateAnswerAsync } from './scoringEngine.js';
-import { FaceAnalysisEngine, renderFaceAlertOverlay } from './faceAnalysisEngine.js';
+import { FaceAnalysisEngine, renderFaceAlertOverlay, cleanupFaceBoundingBoxes } from './faceAnalysisEngine.js';
 import {
   renderTelemetryMetricsHTML,
   renderSpeechLangOptionsHTML,
@@ -606,6 +606,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       demoTelemetryInterval = null;
     }
     const videoEl = container.querySelector('#demo-webcam-video');
+    cleanupFaceBoundingBoxes(container.querySelector('#demo-webcam-box'));
     stopAndClearMediaStream(videoStream, videoEl);
     videoStream = null;
     webcamInitPromise = null;
@@ -862,14 +863,11 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     });
 
     container.querySelector('#demo-back-btn').addEventListener('click', () => {
-      focusMonitor.stop();
+      sessionState.cleanup();
       clearActiveDemoState();
       if (onPhaseChange) onPhaseChange('exited', sessionState);
       document.body.classList.remove('interview-no-scroll');
       document.documentElement.classList.remove('interview-no-scroll');
-      if (introSpeechTimer) clearTimeout(introSpeechTimer);
-      if (timerInterval) clearInterval(timerInterval);
-      if (avatarController) avatarController.destroy();
       if (onGoHome) onGoHome();
     });
   }

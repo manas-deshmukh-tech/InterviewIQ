@@ -24,8 +24,27 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
   let resetEmail = '';
   let resetToken = '';
   let resetSuccessMsg = '';
+  let otpCooldownTimer = null;
+  let resetOtpCooldownTimer = null;
+
+  function clearCooldownTimers() {
+    if (otpCooldownTimer) {
+      clearInterval(otpCooldownTimer);
+      otpCooldownTimer = null;
+    }
+    if (resetOtpCooldownTimer) {
+      clearInterval(resetOtpCooldownTimer);
+      resetOtpCooldownTimer = null;
+    }
+  }
+
+  function closeModal() {
+    clearCooldownTimers();
+    root.remove();
+  }
 
   function updateView() {
+    clearCooldownTimers();
     root.innerHTML = `
       <div class="modal-content glass-card" style="padding: 1.5rem 1.75rem; max-width: 480px; max-height: 90vh; overflow-y: auto; position: relative;">
         <button id="close-auth-modal" style="position: absolute; right: 1.1rem; top: 1.1rem; background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.3rem; line-height: 1;">✕</button>
@@ -313,7 +332,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
   }
 
   function bindEvents() {
-    root.querySelector('#close-auth-modal').addEventListener('click', () => root.remove());
+    root.querySelector('#close-auth-modal').addEventListener('click', closeModal);
 
     const tabLogin = root.querySelector('#tab-login');
     const tabSignup = root.querySelector('#tab-signup');
@@ -440,7 +459,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         if (currentTab === 'login') {
           try {
             const user = await authState.login(email, password);
-            root.remove();
+            closeModal();
             if (onAuthSuccess) onAuthSuccess(user);
           } catch (err) {
             alertBox.style.display = 'block';
@@ -529,11 +548,13 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
             resendStatus.style.color = '#34d399';
             resendStatus.textContent = res.message || 'Verification code resent. Check your inbox.';
           }
+          clearCooldownTimers();
           let seconds = 60;
-          const timer = setInterval(() => {
+          otpCooldownTimer = setInterval(() => {
             seconds--;
             if (seconds <= 0) {
-              clearInterval(timer);
+              clearInterval(otpCooldownTimer);
+              otpCooldownTimer = null;
               resendBtn.disabled = false;
               resendBtn.textContent = "Didn't receive code? Resend Code";
               if (resendStatus) resendStatus.style.display = 'none';
@@ -562,7 +583,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
 
         try {
           const user = await authState.verifyOtp(pendingEmail, code);
-          root.remove();
+          closeModal();
           if (onAuthSuccess) onAuthSuccess(user);
         } catch (err) {
           alertBox.style.display = 'block';
@@ -708,11 +729,13 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
             resendStatus.style.color = '#34d399';
             resendStatus.textContent = res.message || 'Reset code sent. Check your inbox.';
           }
+          clearCooldownTimers();
           let seconds = 60;
-          const timer = setInterval(() => {
+          resetOtpCooldownTimer = setInterval(() => {
             seconds--;
             if (seconds <= 0) {
-              clearInterval(timer);
+              clearInterval(resetOtpCooldownTimer);
+              resetOtpCooldownTimer = null;
               resendResetBtn.disabled = false;
               resendResetBtn.textContent = "Didn't receive code? Resend Code";
               if (resendStatus) resendStatus.style.display = 'none';
