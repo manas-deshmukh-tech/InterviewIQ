@@ -2,11 +2,15 @@
 // Detects exact cited quotes, technical terminology, STAR framework alignment, and delivery evidence
 import { API_BASE, authState } from './auth.js';
 
-export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTelemetry, baseline = null, demoSessionId = null, demoToken = null }) {
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000);
+// Aligned with backend provider timeouts: Ollama default 25s, OpenAI default 15s, plus network overhead.
+export const EVALUATE_REQUEST_TIMEOUT_MS = 28000;
 
+export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTelemetry, baseline = null, demoSessionId = null, demoToken = null }) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), EVALUATE_REQUEST_TIMEOUT_MS);
+  let fallbackReason = null;
+
+  try {
     const headers = { 'Content-Type': 'application/json' };
     const jwt = authState?.getToken?.();
     if (jwt) {
@@ -30,7 +34,6 @@ export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTel
       }),
       signal: controller.signal
     });
-    clearTimeout(timeoutId);
 
     if (res.ok) {
       const json = await res.json();
@@ -102,14 +105,21 @@ export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTel
           }))
         };
       }
+      fallbackReason = 'invalid_response';
+    } else {
+      fallbackReason = `http_${res.status}`;
     }
   } catch (err) {
+    fallbackReason = err?.name === 'AbortError' ? 'timeout' : 'network_error';
     console.info('Python FastAPI backend unavailable, utilizing client-side scoring engine fallback:', err?.message);
+  } finally {
+    clearTimeout(timeoutId);
   }
 
   const fallback = evaluateAnswer({ questionObj, answerText, deliveryTelemetry, baseline });
   fallback.engine = 'Client Heuristic Engine';
   fallback.isPythonEngine = false;
+  fallback.fallbackReason = fallbackReason;
   return fallback;
 }
 
