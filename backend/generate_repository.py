@@ -373,6 +373,21 @@ ROLE_DATA = {
                     "examples": "References PCI-DSS, SOC2 compliance, and automated SAST/DAST pipelines."
                 },
                 "followUp": "How do you protect internal microservices from SSRF (Server-Side Request Forgery) attacks?"
+            },
+            {
+                "id": "fs_mid_perf_1",
+                "question": "A React + Node/FastAPI dashboard suffers from slow initial page loads (LCP > 4.5s) and sluggish table filtering. How do you diagnose and optimize both frontend rendering and backend API latency?",
+                "topic": "Performance & Full-Stack Optimization",
+                "questionType": "optimization",
+                "level": "Mid Level",
+                "idealKeywords": ["Largest Contentful Paint (LCP)", "code splitting", "bundle size", "memoization", "virtualized list", "database indexing", "HTTP caching", "compression"],
+                "rubric": {
+                    "correctness": "Profiles both network/bundle bottlenecks and database/API query latency systematically.",
+                    "depth": "Discusses route-level lazy loading, list virtualization, N+1 query elimination, and cache-control headers.",
+                    "clarity": "Clear separation of frontend vs backend measurements.",
+                    "examples": "References Lighthouse/Web Vitals, Chrome Performance flamegraphs, and SQL EXPLAIN."
+                },
+                "followUp": "How would you prevent regressions in Core Web Vitals after future feature merges?"
             }
         ]
     }

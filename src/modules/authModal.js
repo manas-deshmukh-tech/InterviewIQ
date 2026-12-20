@@ -1,5 +1,14 @@
 import { authState, sha256 } from './auth.js';
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
   const existing = document.getElementById('auth-modal-root');
   if (existing) existing.remove();
@@ -15,8 +24,27 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
   let resetEmail = '';
   let resetToken = '';
   let resetSuccessMsg = '';
+  let otpCooldownTimer = null;
+  let resetOtpCooldownTimer = null;
+
+  function clearCooldownTimers() {
+    if (otpCooldownTimer) {
+      clearInterval(otpCooldownTimer);
+      otpCooldownTimer = null;
+    }
+    if (resetOtpCooldownTimer) {
+      clearInterval(resetOtpCooldownTimer);
+      resetOtpCooldownTimer = null;
+    }
+  }
+
+  function closeModal() {
+    clearCooldownTimers();
+    root.remove();
+  }
 
   function updateView() {
+    clearCooldownTimers();
     root.innerHTML = `
       <div class="modal-content glass-card" style="padding: 1.5rem 1.75rem; max-width: 480px; max-height: 90vh; overflow-y: auto; position: relative;">
         <button id="close-auth-modal" style="position: absolute; right: 1.1rem; top: 1.1rem; background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.3rem; line-height: 1;">✕</button>
@@ -137,7 +165,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
       <form id="forgot-form" style="display: flex; flex-direction: column; gap: 0.85rem;">
         <div class="input-group" style="margin-bottom: 0;">
           <label class="input-label" style="font-size: 0.8rem;">Email Address</label>
-          <input type="email" id="forgot-email" class="input-text" style="padding: 0.55rem 0.8rem; font-size: 0.9rem;" placeholder="you@university.edu" value="${resetEmail || ''}" required />
+          <input type="email" id="forgot-email" class="input-text" style="padding: 0.55rem 0.8rem; font-size: 0.9rem;" placeholder="you@university.edu" value="${escapeHtml(resetEmail || '')}" required />
         </div>
 
         <button type="submit" id="forgot-submit-btn" class="btn btn-primary" style="width: 100%; padding: 0.7rem; font-size: 0.95rem; margin-top: 0.25rem;">
@@ -161,7 +189,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         </div>
         <h2 style="font-size: 1.35rem; font-weight: 700; color: #fff; line-height: 1.2;">Verify Reset Code</h2>
         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">
-          A single-use verification code was dispatched to <strong style="color: #fff;">${resetEmail}</strong>
+          A single-use verification code was dispatched to <strong style="color: #fff;">${escapeHtml(resetEmail)}</strong>
         </p>
       </div>
 
@@ -210,7 +238,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         </div>
         <h2 style="font-size: 1.35rem; font-weight: 700; color: #fff; line-height: 1.2;">Create New Password</h2>
         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">
-          Set a secure new password for <strong style="color: #fff;">${resetEmail}</strong>
+          Set a secure new password for <strong style="color: #fff;">${escapeHtml(resetEmail)}</strong>
         </p>
       </div>
 
@@ -268,7 +296,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         </div>
         <h2 style="font-size: 1.5rem; font-weight: 700; color: #fff;">Verify Your Email</h2>
         <p style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 0.3rem;">
-          A single-use verification code was dispatched to <strong style="color: #fff;">${pendingEmail}</strong>
+          A single-use verification code was dispatched to <strong style="color: #fff;">${escapeHtml(pendingEmail)}</strong>
         </p>
       </div>
 
@@ -304,7 +332,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
   }
 
   function bindEvents() {
-    root.querySelector('#close-auth-modal').addEventListener('click', () => root.remove());
+    root.querySelector('#close-auth-modal').addEventListener('click', closeModal);
 
     const tabLogin = root.querySelector('#tab-login');
     const tabSignup = root.querySelector('#tab-signup');
@@ -431,7 +459,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         if (currentTab === 'login') {
           try {
             const user = await authState.login(email, password);
-            root.remove();
+            closeModal();
             if (onAuthSuccess) onAuthSuccess(user);
           } catch (err) {
             alertBox.style.display = 'block';
@@ -520,11 +548,13 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
             resendStatus.style.color = '#34d399';
             resendStatus.textContent = res.message || 'Verification code resent. Check your inbox.';
           }
+          clearCooldownTimers();
           let seconds = 60;
-          const timer = setInterval(() => {
+          otpCooldownTimer = setInterval(() => {
             seconds--;
             if (seconds <= 0) {
-              clearInterval(timer);
+              clearInterval(otpCooldownTimer);
+              otpCooldownTimer = null;
               resendBtn.disabled = false;
               resendBtn.textContent = "Didn't receive code? Resend Code";
               if (resendStatus) resendStatus.style.display = 'none';
@@ -553,7 +583,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
 
         try {
           const user = await authState.verifyOtp(pendingEmail, code);
-          root.remove();
+          closeModal();
           if (onAuthSuccess) onAuthSuccess(user);
         } catch (err) {
           alertBox.style.display = 'block';
@@ -590,7 +620,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         e.preventDefault();
         const emailInput = root.querySelector('#forgot-email');
         const alertBox = root.querySelector('#forgot-alert');
-        const submitBtn = root.querySelector('#btn-forgot-submit');
+        const submitBtn = root.querySelector('#forgot-submit-btn');
         if (!emailInput) return;
         const email = emailInput.value.trim();
         if (!email) return;
@@ -699,11 +729,13 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
             resendStatus.style.color = '#34d399';
             resendStatus.textContent = res.message || 'Reset code sent. Check your inbox.';
           }
+          clearCooldownTimers();
           let seconds = 60;
-          const timer = setInterval(() => {
+          resetOtpCooldownTimer = setInterval(() => {
             seconds--;
             if (seconds <= 0) {
-              clearInterval(timer);
+              clearInterval(resetOtpCooldownTimer);
+              resetOtpCooldownTimer = null;
               resendResetBtn.disabled = false;
               resendResetBtn.textContent = "Didn't receive code? Resend Code";
               if (resendStatus) resendStatus.style.display = 'none';

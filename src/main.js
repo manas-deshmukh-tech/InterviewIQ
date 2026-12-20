@@ -9,6 +9,7 @@ import { renderMentorDashboard, renderAdminDashboard } from './modules/roleDashb
 import { renderDemoInterview } from './modules/demoInterview.js';
 import { renderAppLayout } from './modules/appLayout.js';
 import { clearDashboardAnalyticsCache } from './modules/dashboardData.js';
+import { escapeHtml } from './modules/dashboardAnalytics.js';
 import {
   saveActiveReportRef,
   loadActiveReportRef,
@@ -182,18 +183,18 @@ function updateHeader() {
     </button>
     <div class="user-menu-wrapper" id="user-menu-wrapper">
       <button type="button" class="user-badge-btn" id="user-menu-toggle" aria-expanded="false" aria-haspopup="true">
-        <img src="${user.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'}" alt="${user.name || 'User'}" class="user-avatar-sm" />
+        <img src="${escapeHtml(user.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100')}" alt="${escapeHtml(user.name || 'User')}" class="user-avatar-sm" />
         <div style="display: flex; flex-direction: column; align-items: flex-start; text-align: left; justify-content: center;">
-          <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-main); line-height: 1.2; white-space: nowrap;">${user.name || (user.email ? user.email.split('@')[0] : 'Candidate')}</div>
-          <span class="role-pill ${user.role || 'Candidate'}" style="font-size: 0.63rem; font-weight: 700; padding: 0.08rem 0.42rem; letter-spacing: 0.05em; margin-top: 2px; line-height: 1.2; border-radius: 9999px;">${user.role || 'Candidate'}</span>
+          <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-main); line-height: 1.2; white-space: nowrap;">${escapeHtml(user.name || (user.email ? user.email.split('@')[0] : 'Candidate'))}</div>
+          <span class="role-pill ${escapeHtml(user.role || 'Candidate')}" style="font-size: 0.63rem; font-weight: 700; padding: 0.08rem 0.42rem; letter-spacing: 0.05em; margin-top: 2px; line-height: 1.2; border-radius: 9999px;">${escapeHtml(user.role || 'Candidate')}</span>
         </div>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-left: 0.25rem; color: var(--text-muted);"><polyline points="6 9 12 15 18 9"></polyline></svg>
       </button>
 
       <div class="user-dropdown-menu" id="user-dropdown-menu" style="display: none;">
         <div class="user-dropdown-header">
-          <div class="user-name">${user.name || (user.email ? user.email.split('@')[0] : 'Candidate')}</div>
-          <div class="user-email">${user.email}</div>
+          <div class="user-name">${escapeHtml(user.name || (user.email ? user.email.split('@')[0] : 'Candidate'))}</div>
+          <div class="user-email">${escapeHtml(user.email)}</div>
         </div>
         <button type="button" class="dropdown-item" id="btn-edit-profile">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
@@ -1034,7 +1035,7 @@ export function renderApp() {
     }
     document.body.classList.remove('logged-in-app');
     document.documentElement.classList.remove('logged-in-app');
-    renderFeedbackReport(
+    viewCleanup.set(renderFeedbackReport(
       appContainer,
       state.activeReport,
       () => {
@@ -1053,7 +1054,7 @@ export function renderApp() {
         state.currentView = 'dashboard';
         renderApp();
       }
-    );
+    ));
   } else {
     document.body.classList.remove('logged-in-app');
     document.documentElement.classList.remove('logged-in-app');

@@ -423,6 +423,21 @@ export const QUESTION_BANK = {
         "examples": "Details gh-ost binlog stream parsing or pt-osc trigger approaches."
       },
       "followUp": "How would you handle a schema change that requires backfilling computed values without locking rows?"
+    },
+    {
+      "id": "sd_senior_4",
+      "question": "How do you design an idempotent REST API and distributed rate-limiting layer for a payment or order-submission service under bursty retries?",
+      "topic": "API Design & Reliability",
+      "questionType": "system_design",
+      "level": "Senior",
+      "idealKeywords": ["idempotency key", "atomic lock", "token bucket", "Redis Lua", "429 Too Many Requests", "Retry-After", "at-least-once delivery"],
+      "rubric": {
+        "correctness": "Combines client-supplied idempotency keys with atomic state transitions and distributed rate limiting.",
+        "depth": "Explains token-bucket vs sliding-window algorithms, race conditions on concurrent retries, and safe TTL eviction.",
+        "clarity": "Structured request-lifecycle walkthrough.",
+        "examples": "References Stripe-style Idempotency-Key headers and Redis Lua scripts."
+      },
+      "followUp": "What happens if a client reuses an idempotency key with a different request payload?"
     }
   ],
   "Full Stack Developer": [
@@ -706,6 +721,21 @@ export const QUESTION_BANK = {
         "examples": "References PCI-DSS, SOC2 compliance, and automated SAST/DAST pipelines."
       },
       "followUp": "How do you protect internal microservices from SSRF (Server-Side Request Forgery) attacks?"
+    },
+    {
+      "id": "fs_mid_perf_1",
+      "question": "A React + Node/FastAPI dashboard suffers from slow initial page loads (LCP > 4.5s) and sluggish table filtering. How do you diagnose and optimize both frontend rendering and backend API latency?",
+      "topic": "Performance & Full-Stack Optimization",
+      "questionType": "optimization",
+      "level": "Mid Level",
+      "idealKeywords": ["Largest Contentful Paint (LCP)", "code splitting", "bundle size", "memoization", "virtualized list", "database indexing", "HTTP caching", "compression"],
+      "rubric": {
+        "correctness": "Profiles both network/bundle bottlenecks and database/API query latency systematically.",
+        "depth": "Discusses route-level lazy loading, list virtualization, N+1 query elimination, and cache-control headers.",
+        "clarity": "Clear separation of frontend vs backend measurements.",
+        "examples": "References Lighthouse/Web Vitals, Chrome Performance flamegraphs, and SQL EXPLAIN."
+      },
+      "followUp": "How would you prevent regressions in Core Web Vitals after future feature merges?"
     }
   ],
   "Python Developer": [
@@ -995,6 +1025,21 @@ export const QUESTION_BANK = {
         "examples": "Demonstrates `tracemalloc.take_snapshot()` diffing and `objgraph.show_most_common_types()`."
       },
       "followUp": "How would you determine whether a leak originates in Python heap or an unmanaged C extension like NumPy or PyTorch?"
+    },
+    {
+      "id": "py_staff_3",
+      "question": "Compare Python's dataclasses, TypedDict, and Pydantic v2 models for high-throughput service boundaries. When does validation overhead matter, and how do you structure serialization cleanly?",
+      "topic": "Type Safety & Serialization",
+      "questionType": "conceptual",
+      "level": "Staff / Architect",
+      "idealKeywords": ["dataclasses", "TypedDict", "Pydantic v2", "pydantic-core", "runtime validation", "slots", "serialization overhead", "boundary validation"],
+      "rubric": {
+        "correctness": "Distinguishes static-only TypedDict, lightweight dataclasses, and runtime-validated Pydantic v2.",
+        "depth": "Explains Rust-backed pydantic-core validation, __slots__ memory savings, and validating at system edges vs hot inner loops.",
+        "clarity": "Pragmatic trade-off analysis.",
+        "examples": "Uses Pydantic at FastAPI request boundaries and slotted dataclasses internally."
+      },
+      "followUp": "How do you handle backward-compatible schema evolution across versioned Python API models?"
     }
   ],
   "Java Developer": [
@@ -1276,6 +1321,21 @@ export const QUESTION_BANK = {
         "examples": "Illustrates MDC trace injection into Logback JSON format and OpenTelemetry Java agent."
       },
       "followUp": "How do you manage observability storage costs when tracing billions of spans per day without losing error traces?"
+    },
+    {
+      "id": "java_staff_3",
+      "question": "How do Java Virtual Threads (Project Loom) change concurrency architecture compared to reactive frameworks like WebFlux, and what pinning pitfalls must you avoid in production?",
+      "topic": "Concurrency & JVM Architecture",
+      "questionType": "system_design",
+      "level": "Staff / Architect",
+      "idealKeywords": ["Virtual Threads", "Project Loom", "carrier threads", "pinning", "synchronized block", "ReentrantLock", "structured concurrency", "blocking I/O"],
+      "rubric": {
+        "correctness": "Explains M:N scheduling of virtual threads onto carrier OS threads and why blocking I/O scales cheaply.",
+        "depth": "Identifies synchronized carrier-thread pinning, ThreadLocal memory bloat, and replacing synchronized with ReentrantLock.",
+        "clarity": "Clear comparison of thread-per-request vs reactive event loops.",
+        "examples": "References JDBC connection pool sizing and jdk.tracePinnedThreads diagnostics."
+      },
+      "followUp": "When would you still choose a bounded platform-thread pool over virtual threads?"
     }
   ],
   "Data Analyst": [
@@ -1551,6 +1611,21 @@ export const QUESTION_BANK = {
         "examples": "Implements automated Slack/PagerDuty alerts when daily ETL pipeline fails or row counts drop unexpectedly."
       },
       "followUp": "How do you calculate and demonstrate the business ROI of investing in data quality and governance tools?"
+    },
+    {
+      "id": "da_senior_4",
+      "question": "How do you design an A/B experiment and interpret its results when a product metric shows statistical significance (p < 0.05) but minimal practical business impact or novelty-effect bias?",
+      "topic": "Experimentation & Statistical Rigor",
+      "questionType": "practical",
+      "level": "Senior",
+      "idealKeywords": ["statistical significance", "practical significance", "minimum detectable effect (MDE)", "confidence interval", "novelty effect", "sample ratio mismatch (SRM)", "guardrail metrics"],
+      "rubric": {
+        "correctness": "Separates p-value from effect size and checks experiment validity before recommending rollout.",
+        "depth": "Addresses SRM checks, MDE power calculations, novelty decay over time, and guardrail metrics.",
+        "clarity": "Executive-ready decision framework.",
+        "examples": "Rejecting a 0.2% lift that degrades page latency or fails after week-2 novelty decay."
+      },
+      "followUp": "What do you do when your primary metric improves but a guardrail metric degrades?"
     }
   ],
   "Data Scientist": [
@@ -1825,6 +1900,21 @@ export const QUESTION_BANK = {
         "examples": "Optimizing customer retention outreach where marketing incentive costs $20 and saved customer LTV is $500."
       },
       "followUp": "How do you convince executive leadership when an algorithmically optimal model creates uncomfortable brand reputational risks?"
+    },
+    {
+      "id": "ds_staff_3",
+      "question": "How do you detect and mitigate data drift, concept drift, and feedback loops in a production fraud-detection or recommendation model over time?",
+      "topic": "MLOps & Model Monitoring",
+      "questionType": "system_design",
+      "level": "Staff / Architect",
+      "idealKeywords": ["data drift", "concept drift", "Population Stability Index (PSI)", "KS test", "feedback loop", "shadow deployment", "ground-truth delay", "retraining trigger"],
+      "rubric": {
+        "correctness": "Distinguishes covariate/data drift from target/concept drift and outlines monitoring metrics.",
+        "depth": "Addresses delayed ground-truth labels, selection bias in feedback loops, and safe canary/shadow retraining.",
+        "clarity": "Structured monitoring-to-retraining pipeline.",
+        "examples": "Uses PSI on feature distributions and holds out randomized exploration traffic."
+      },
+      "followUp": "How do you decide between scheduled periodic retraining and drift-triggered retraining?"
     }
   ],
   "AI/ML Engineer": [
@@ -2108,6 +2198,21 @@ export const QUESTION_BANK = {
         "examples": "Multi-agent code review workflow (Planner -> Coder -> Test Runner -> Critic)."
       },
       "followUp": "How do you prevent cyclic hallucination when an agent fails a unit test and keeps repeating the same broken patch?"
+    },
+    {
+      "id": "aiml_staff_3",
+      "question": "How do you design an evaluation harness and latency/cost optimization strategy for a production RAG pipeline serving 500 queries per second with strict citation accuracy?",
+      "topic": "RAG Evaluation & Inference Optimization",
+      "questionType": "system_design",
+      "level": "Staff / Architect",
+      "idealKeywords": ["hybrid retrieval (BM25 + dense)", "cross-encoder reranker", "faithfulness", "groundedness", "semantic caching", "KV cache", "quantization", "golden dataset"],
+      "rubric": {
+        "correctness": "Separates retrieval recall from generation faithfulness and optimizes both quality and latency.",
+        "depth": "Covers hybrid search, reranking, semantic caching, quantized serving (vLLM/AWQ), and regression evals.",
+        "clarity": "Clear architecture and evaluation metrics.",
+        "examples": "Measures Recall@K, MRR, and automated NLI citation checks on a golden benchmark."
+      },
+      "followUp": "How do you handle conflicting facts across multiple retrieved documents?"
     }
   ],
   "Cybersecurity Analyst": [
@@ -2391,6 +2496,21 @@ export const QUESTION_BANK = {
         "examples": "Simulating a sophisticated nation-state APT group targeting source code repositories and payment rails."
       },
       "followUp": "How do you report the outcomes of a devastatingly successful Red Team operation to the Board of Directors without causing panic or scapegoating?"
+    },
+    {
+      "id": "sec_senior_4",
+      "question": "An automated alert indicates a compromised cloud IAM access key is enumerating S3 buckets and EC2 metadata. Walk through your live incident containment, forensic preservation, and eradication steps.",
+      "topic": "Cloud Incident Response",
+      "questionType": "troubleshooting",
+      "level": "Senior",
+      "idealKeywords": ["key revocation", "session invalidation", "CloudTrail", "blast radius", "forensic snapshot", "IMDSv2", "least privilege", "post-incident review"],
+      "rubric": {
+        "correctness": "Follows structured IR phases: contain without destroying evidence, scope blast radius, eradicate, recover.",
+        "depth": "Mentions revoking active STS sessions, preserving CloudTrail/VPC flow logs, and enforcing IMDSv2.",
+        "clarity": "Calm, ordered incident-commander response.",
+        "examples": "Applies explicit deny SCP/IAM policies before rotating credentials and auditing assumed roles."
+      },
+      "followUp": "Why is simply deleting an IAM user insufficient if temporary STS tokens were already issued?"
     }
   ],
   "UI/UX Designer": [
@@ -2669,6 +2789,21 @@ export const QUESTION_BANK = {
         "examples": "Designing a flagship productivity app with consistent brand colors and typography while adapting navigation to iOS TabBar and Android NavigationBar."
       },
       "followUp": "What is the danger of forcing an exact 1:1 pixel clone of an iOS design onto an Android application?"
+    },
+    {
+      "id": "ux_senior_4",
+      "question": "How do you conduct a WCAG 2.1 AA accessibility audit for a complex data-heavy web dashboard, and how do you partner with engineers to fix keyboard and screen-reader barriers?",
+      "topic": "Accessibility & Inclusive Design",
+      "questionType": "practical",
+      "level": "Senior",
+      "idealKeywords": ["WCAG 2.1 AA", "color contrast (4.5:1)", "keyboard navigation", "focus trap", "ARIA landmarks", "screen reader", "semantic HTML", "reduced motion"],
+      "rubric": {
+        "correctness": "Covers visual contrast, keyboard-only operability, semantic structure, and assistive tech testing.",
+        "depth": "Specifies contrast ratios (4.5:1 normal, 3:1 large), focus management in modals, and ARIA live regions.",
+        "clarity": "Actionable design-to-engineering handoff.",
+        "examples": "Annotates Figma specs with tab order, ARIA labels, and VoiceOver/NVDA verification."
+      },
+      "followUp": "How do you balance brand color palettes with strict WCAG contrast requirements?"
     }
   ],
   "Business Analyst": [
@@ -2951,6 +3086,21 @@ export const QUESTION_BANK = {
         "examples": "Driving 95% active adoption of a new Salesforce/SAP rollout across 5,000 employees within 90 days of go-live."
       },
       "followUp": "How do you monitor and measure employee sentiment and system adoption drop-offs in the critical 30 days post-go-live?"
+    },
+    {
+      "id": "ba_senior_4",
+      "question": "Two senior stakeholders give conflicting requirements for the same checkout workflow—Compliance demands extra verification steps while Growth demands one-click speed. How do you resolve and document the final scope?",
+      "topic": "Conflict Resolution & Requirements Trade-offs",
+      "questionType": "behavioral",
+      "level": "Senior",
+      "idealKeywords": ["stakeholder alignment", "risk-based segmentation", "MoSCoW", "decision matrix", "conversion funnel", "regulatory compliance", "RACI", "sign-off"],
+      "rubric": {
+        "correctness": "Uses objective data, regulatory risk assessment, and structured trade-off facilitation.",
+        "depth": "Proposes risk-tiered UX (e.g., step-up verification only on high-risk thresholds) instead of binary compromise.",
+        "clarity": "Clear facilitation and documentation trail.",
+        "examples": "Runs a joint workshop with quantified conversion impact vs compliance penalty exposure."
+      },
+      "followUp": "How do you prevent scope creep after both stakeholders sign off on the BRD?"
     }
   ],
   "HR Interview": [
@@ -3222,6 +3372,21 @@ export const QUESTION_BANK = {
         "examples": "Overhauling a technical interview loop that systematically penalized candidates from non-traditional or self-taught backgrounds."
       },
       "followUp": "How do you address skepticism from team members who mistakenly claim that intentional diversity efforts compromise engineering excellence?"
+    },
+    {
+      "id": "hr_mid_5",
+      "question": "Describe a situation where you realized halfway through a project that your initial approach was flawed. How did you communicate the pivot and keep delivery on track?",
+      "topic": "Adaptability & Ownership",
+      "questionType": "behavioral",
+      "level": "Mid Level",
+      "idealKeywords": ["self-awareness", "early escalation", "transparent communication", "root cause", "pivot plan", "stakeholder trust", "lessons learned"],
+      "rubric": {
+        "correctness": "Demonstrates ownership without blame-shifting and proactive course correction.",
+        "depth": "Explains how early warning signals were detected and how options were presented to stakeholders.",
+        "clarity": "Crisp STAR narrative.",
+        "examples": "Concrete project pivot with measurable recovery outcome."
+      },
+      "followUp": "What personal habit did you change afterward to catch flawed assumptions earlier?"
     }
   ],
   "General Fresher Interview": [
@@ -3492,6 +3657,21 @@ export const QUESTION_BANK = {
         "examples": "Refactoring a 200-line monolithic function into small, single-purpose reusable functions with unit tests."
       },
       "followUp": "What is code review etiquette and how should you respond when a senior engineer asks for significant changes to your pull request?"
+    },
+    {
+      "id": "gf_entry_5",
+      "question": "What is the difference between authentication and authorization, and how would you protect user passwords and session tokens in a web application you built?",
+      "topic": "Web Security Fundamentals",
+      "questionType": "conceptual",
+      "level": "Fresher / Entry",
+      "idealKeywords": ["authentication (Who are you)", "authorization (What can you do)", "password hashing (bcrypt/Argon2)", "salt", "HTTPS", "JWT / session cookie", "RBAC"],
+      "rubric": {
+        "correctness": "Accurately distinguishes AuthN vs AuthZ and explains salted one-way hashing.",
+        "depth": "Mentions never storing plaintext passwords, using HTTPS, and enforcing server-side role/ownership checks.",
+        "clarity": "Clear explanation with a practical login example.",
+        "examples": "References bcrypt hashing and checking user_id ownership on API endpoints."
+      },
+      "followUp": "Why is MD5 or plain SHA-256 unsafe for storing user passwords?"
     }
   ]
 };
@@ -3500,11 +3680,24 @@ export const QUESTION_BANK = {
  * Helper to generate or retrieve calibrated questions for any given role
  */
 export function getDurationQuestionCount(durationMinutes = 15) {
-  const mins = parseInt(durationMinutes, 10) || 15;
+  if (durationMinutes === null || durationMinutes === undefined || typeof durationMinutes === 'boolean') {
+    return 5;
+  }
+  const parsed = Number(durationMinutes);
+  let mins = Number.isFinite(parsed) ? Math.trunc(parsed) : 15;
+  if (mins <= 0) {
+    mins = 15;
+  } else {
+    mins = Math.max(5, Math.min(45, mins));
+  }
   if (mins <= 7) return 3;
   if (mins <= 20) return 5;
   if (mins <= 35) return 9;
   return 13;
+}
+
+export function normalizeQuestionText(text = '') {
+  return String(text || '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -3559,7 +3752,19 @@ export function getQuestionsForRole(roleIdOrTitle, customRoleName = '', level = 
     });
 
     const calibrated = [...unseenExact, ...unseenOther, ...seenExact, ...seenOther];
-    return (calibrated.length > 0 ? calibrated : pool).slice(0, targetCount);
+    const deduped = [];
+    const seenIds = new Set();
+    const seenTexts = new Set();
+    for (const q of (calibrated.length > 0 ? calibrated : pool)) {
+      if (deduped.length >= targetCount) break;
+      const textKey = normalizeQuestionText(q?.question);
+      if (!seenIds.has(q?.id) && (!textKey || !seenTexts.has(textKey))) {
+        seenIds.add(q?.id);
+        if (textKey) seenTexts.add(textKey);
+        deduped.push(q);
+      }
+    }
+    return deduped;
   }
 
   // If custom role specified
@@ -3639,6 +3844,126 @@ export function getQuestionsForRole(roleIdOrTitle, customRoleName = '', level = 
         examples: 'Real project alignment scenario across diverse teams.'
       },
       followUp: `How do you convey complex technical constraints to non-technical business partners?`
+    },
+    {
+      id: `gen_custom_6`,
+      question: `What testing strategy (unit, integration, end-to-end, and regression) do you enforce in a ${effectiveTitle} project before shipping changes to production?`,
+      topic: 'Testing & Quality Assurance',
+      category: effectiveTitle,
+      level: level,
+      idealKeywords: ['unit testing', 'integration testing', 'CI/CD gates', 'test pyramid', 'mocking', 'regression suite'],
+      rubric: {
+        correctness: 'Balances fast unit tests with targeted integration and end-to-end verification.',
+        depth: 'Addresses flaky tests, test isolation, and release confidence.',
+        clarity: 'Structured QA workflow.',
+        examples: 'Cites automated CI checks and bug-reproducing regression tests.'
+      },
+      followUp: `How do you decide what to mock versus test against real dependencies?`
+    },
+    {
+      id: `gen_custom_7`,
+      question: `In a ${effectiveTitle} system, how do you design observability—logging, metrics, and alerting—so engineers detect failures before users report them?`,
+      topic: 'Observability & Monitoring',
+      category: effectiveTitle,
+      level: level,
+      idealKeywords: ['structured logging', 'metrics', 'SLOs', 'alerting', 'distributed tracing', 'mean time to detect'],
+      rubric: {
+        correctness: 'Covers logs, metrics, and traces with actionable alert thresholds.',
+        depth: 'Avoids alert fatigue by alerting on user-impacting SLO burn.',
+        clarity: 'Clear telemetry design.',
+        examples: 'Cites p95 latency alerts and correlation IDs.'
+      },
+      followUp: `How do you prevent sensitive user data from leaking into application logs?`
+    },
+    {
+      id: `gen_custom_8`,
+      question: `How do you approach data modeling, storage selection, and indexing trade-offs for a core workflow in ${effectiveTitle}?`,
+      topic: 'Data Modeling & Storage',
+      category: effectiveTitle,
+      level: level,
+      idealKeywords: ['data modeling', 'normalization', 'indexing', 'query patterns', 'consistency', 'migrations'],
+      rubric: {
+        correctness: 'Matches access patterns and consistency guarantees to the chosen storage model.',
+        depth: 'Explains write amplification, index selectivity, and zero-downtime migrations.',
+        clarity: 'Concrete schema trade-offs.',
+        examples: 'Cites relational vs document trade-offs and composite indexes.'
+      },
+      followUp: `How would you evolve that schema safely once the table holds tens of millions of rows?`
+    },
+    {
+      id: `gen_custom_9`,
+      question: `What security practices—such as authentication, authorization, input validation, and secrets handling—are non-negotiable in your ${effectiveTitle} work?`,
+      topic: 'Security & Access Control',
+      category: effectiveTitle,
+      level: level,
+      idealKeywords: ['authentication', 'authorization', 'least privilege', 'input validation', 'secrets management', 'OWASP'],
+      rubric: {
+        correctness: 'Covers defense-in-depth across auth, validation, and secret hygiene.',
+        depth: 'Addresses server-side ownership checks and fail-closed defaults.',
+        clarity: 'Clear security checklist.',
+        examples: 'Cites parameterized queries, RBAC/IDOR checks, and environment secret rotation.'
+      },
+      followUp: `How do you audit third-party dependencies for supply-chain vulnerabilities?`
+    },
+    {
+      id: `gen_custom_10`,
+      question: `Tell me about a time in ${effectiveTitle} when requirements were ambiguous or changed mid-sprint. How did you clarify scope and deliver a reliable increment?`,
+      topic: 'Ambiguity & Scope Management',
+      category: effectiveTitle,
+      level: level,
+      idealKeywords: ['ambiguity', 'clarifying questions', 'MVP slicing', 'iterative delivery', 'risk mitigation', 'stakeholder feedback'],
+      rubric: {
+        correctness: 'Demonstrates structured discovery and incremental risk reduction.',
+        depth: 'Shows how assumptions were validated early with prototypes or spikes.',
+        clarity: 'Clear STAR narrative.',
+        examples: 'Concrete example of scoping an MVP under changing requirements.'
+      },
+      followUp: `How do you document agreed scope changes so the team stays aligned?`
+    },
+    {
+      id: `gen_custom_11`,
+      question: `How do you conduct code or design reviews as a ${effectiveTitle} to raise engineering quality while keeping feedback constructive and timely?`,
+      topic: 'Engineering Craft & Reviews',
+      category: effectiveTitle,
+      level: level,
+      idealKeywords: ['code review', 'constructive feedback', 'architecture review', 'maintainability', 'edge cases', 'mentorship'],
+      rubric: {
+        correctness: 'Focuses on correctness, edge cases, clarity, and respectful communication.',
+        depth: 'Distinguishes blocking correctness/security issues from minor style preferences.',
+        clarity: 'Practical review principles.',
+        examples: 'Cites catching a subtle concurrency or security bug during review.'
+      },
+      followUp: `How do you handle a disagreement over an architectural approach during review?`
+    },
+    {
+      id: `gen_custom_12`,
+      question: `When integrating external APIs or third-party services in a ${effectiveTitle} application, how do you handle timeouts, retries, and partial failures?`,
+      topic: 'Resilience & Integrations',
+      category: effectiveTitle,
+      level: level,
+      idealKeywords: ['timeouts', 'exponential backoff', 'jitter', 'circuit breaker', 'idempotency', 'graceful degradation'],
+      rubric: {
+        correctness: 'Protects callers from cascading failures using bounded timeouts and backoff.',
+        depth: 'Explains retry storms, jitter, idempotency, and fallback UX.',
+        clarity: 'Ordered failure-handling design.',
+        examples: 'Cites circuit breakers or cached fallback responses during upstream outages.'
+      },
+      followUp: `Why can naive immediate retries make an upstream outage worse?`
+    },
+    {
+      id: `gen_custom_13`,
+      question: `What emerging tools, patterns, or automation practices in ${effectiveTitle} have you evaluated recently, and how do you decide whether to adopt them in production?`,
+      topic: 'Innovation & Technology Evaluation',
+      category: effectiveTitle,
+      level: level,
+      idealKeywords: [effectiveTitle, 'technology evaluation', 'automation', 'proof of concept', 'total cost of ownership', 'production readiness'],
+      rubric: {
+        correctness: `Evaluates modern ${effectiveTitle} practices objectively against team and reliability needs.`,
+        depth: 'Weighs operational maturity, learning curve, and maintenance burden over hype.',
+        clarity: 'Pragmatic adoption criteria.',
+        examples: 'Cites running a scoped pilot with measurable success criteria.'
+      },
+      followUp: `When is it better to stick with boring, proven technology over a newer alternative?`
     }
   ];
 

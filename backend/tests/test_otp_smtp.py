@@ -98,10 +98,11 @@ def test_successful_otp_registration_and_verification(client):
         assert len(sent_otp) == 6
         assert sent_otp.isdigit()
 
-        # Retrieve user from DB to verify unverified state
+        # Retrieve user from DB to verify unverified state & hashed OTP
         user_record = db.get_user_by_email(test_email, include_credentials=True)
         assert user_record["verified"] in (0, False)
-        assert user_record["verification_otp"] == sent_otp
+        assert user_record["verification_otp"] != sent_otp
+        assert sec.verify_hashed_otp(user_record["verification_otp"], sent_otp) is True
 
         # Verify OTP
         verify_res = client.post("/api/auth/verify-otp", json={
@@ -128,7 +129,7 @@ def test_incorrect_otp_attempt_limits(client):
     """
     test_email = f"attempts_user_{int(time.time() * 1000)}@interviewiq.test"
 
-    with patch("email_service.send_otp_email", return_value=True):
+    with patch("email_service.send_otp_email", return_value=True) as mock_send:
         client.post("/api/auth/register", json={
             "name": "Rate Limit Candidate",
             "email": test_email,
@@ -138,7 +139,7 @@ def test_incorrect_otp_attempt_limits(client):
         })
 
     user_record = db.get_user_by_email(test_email, include_credentials=True)
-    real_otp = user_record["verification_otp"]
+    real_otp = mock_send.call_args[1]["otp"]
 
     try:
         # Submit 4 wrong attempts -> each must return 400 with remaining attempts count
@@ -168,7 +169,7 @@ def test_expired_otp_rejection(client):
     """
     test_email = f"expired_user_{int(time.time() * 1000)}@interviewiq.test"
 
-    with patch("email_service.send_otp_email", return_value=True):
+    with patch("email_service.send_otp_email", return_value=True) as mock_send:
         client.post("/api/auth/register", json={
             "name": "Expired Candidate",
             "email": test_email,
@@ -178,7 +179,7 @@ def test_expired_otp_rejection(client):
         })
 
     user_record = db.get_user_by_email(test_email, include_credentials=True)
-    real_otp = user_record["verification_otp"]
+    real_otp = mock_send.call_args[1]["otp"]
 
     try:
         # Manually set expiration date to 5 minutes ago in DB

@@ -1,15 +1,28 @@
 // Real-time Evidence Extraction & Explainable Rubric Engine
 // Detects exact cited quotes, technical terminology, STAR framework alignment, and delivery evidence
-import { API_BASE } from './auth.js';
+import { API_BASE, authState } from './auth.js';
 
-export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTelemetry, baseline = null }) {
+// Aligned with backend provider timeouts: Ollama default 25s, OpenAI default 15s, plus network overhead.
+export const EVALUATE_REQUEST_TIMEOUT_MS = 28000;
+
+export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTelemetry, baseline = null, demoSessionId = null, demoToken = null }) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), EVALUATE_REQUEST_TIMEOUT_MS);
+  let fallbackReason = null;
+
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    const headers = { 'Content-Type': 'application/json' };
+    const jwt = authState?.getToken?.();
+    if (jwt) {
+      headers['Authorization'] = `Bearer ${jwt}`;
+    } else if (demoSessionId && demoToken) {
+      headers['X-Demo-Session-Id'] = demoSessionId;
+      headers['X-Demo-Session-Token'] = demoToken;
+    }
 
     const res = await fetch(`${API_BASE}/evaluate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         question: questionObj?.question || '',
         answer: answerText || '',
@@ -21,7 +34,6 @@ export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTel
       }),
       signal: controller.signal
     });
-    clearTimeout(timeoutId);
 
     if (res.ok) {
       const json = await res.json();
@@ -93,21 +105,28 @@ export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTel
           }))
         };
       }
+      fallbackReason = 'invalid_response';
+    } else {
+      fallbackReason = `http_${res.status}`;
     }
   } catch (err) {
+    fallbackReason = err?.name === 'AbortError' ? 'timeout' : 'network_error';
     console.info('Python FastAPI backend unavailable, utilizing client-side scoring engine fallback:', err?.message);
+  } finally {
+    clearTimeout(timeoutId);
   }
 
   const fallback = evaluateAnswer({ questionObj, answerText, deliveryTelemetry, baseline });
   fallback.engine = 'Client Heuristic Engine';
   fallback.isPythonEngine = false;
+  fallback.fallbackReason = fallbackReason;
   return fallback;
 }
 
 export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}, baseline = null }) {
   const telemetry = {
-    avgPaceWpm: 135,
-    responseDelaySec: 2.2,
+    avgPaceWpm: null,
+    responseDelaySec: null,
     fillerWordsCount: 0,
     pausesCount: 0,
     fillerWordsList: [],
@@ -124,14 +143,16 @@ export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}
       overallScore: 0,
       agreementWithHuman: 99,
       metrics: {
+        ...telemetry,
         correctness: 0,
         depth: 0,
         clarity: 0,
         examples: 0,
         avgPaceWpm: 0,
         fillerWordsCount: 0,
-        responseDelaySec: telemetry.responseDelaySec || 0,
-        ...telemetry
+        pausesCount: 0,
+        fillerWordsList: [],
+        responseDelaySec: null
       },
       evidenceDossier: {
         exactCandidateQuotes: ['No answer submitted / candidate was silent.'],
@@ -502,7 +523,9 @@ export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}
       score: clarity,
       benchmark: "Human Panel Calibrated: 85% Expected",
       explanation: generateClarityExplanation(clarity, fillers, telemetry.pausesCount),
-      evidence: `Delivery Evidence: ${telemetry.avgPaceWpm} WPM spoken cadence with ${fillers} vocal filler crutches (${(telemetry.fillerWordsList || []).join(', ') || 'none'}).`
+      evidence: (typeof telemetry.avgPaceWpm === 'number' && telemetry.avgPaceWpm > 0)
+        ? `Delivery Evidence: ${telemetry.avgPaceWpm} WPM spoken cadence with ${fillers} vocal filler crutches (${(telemetry.fillerWordsList || []).join(', ') || 'none'}).`
+        : `Delivery Evidence: Typed or non-verbal response (${fillers} vocal filler crutches).`
     },
     examples: {
       score: examplesScore,
@@ -550,6 +573,13 @@ export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}
 }
 
 function evaluatePace(actualWpm, baselineWpm) {
+  if (typeof actualWpm !== 'number' || !Number.isFinite(actualWpm) || actualWpm <= 0) {
+    return {
+      status: 'Not Measured',
+      tone: 'neutral',
+      text: 'Spoken pace unavailable (typed or silent response).'
+    };
+  }
   if (actualWpm < 95) {
     return {
       status: 'Hesitant / Low Cadence',
@@ -571,6 +601,13 @@ function evaluatePace(actualWpm, baselineWpm) {
 }
 
 function evaluateDelay(delaySec, baselineDelay) {
+  if (typeof delaySec !== 'number' || !Number.isFinite(delaySec)) {
+    return {
+      status: 'Not Measured',
+      tone: 'neutral',
+      text: 'Response delay unavailable (typed or silent response).'
+    };
+  }
   if (delaySec > 4.5) {
     return {
       status: 'Extended Latency',

@@ -185,11 +185,11 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
           <div class="profile-info-grid">
             <div class="profile-info-item">
               <div class="label">Full Name</div>
-              <div class="value">${displayName}</div>
+              <div class="value">${escapeHtml(displayName)}</div>
             </div>
             <div class="profile-info-item">
               <div class="label">Email Address</div>
-              <div class="value" style="font-size: 0.9rem; word-break: break-all;">${currentUser.email}</div>
+              <div class="value" style="font-size: 0.9rem; word-break: break-all;">${escapeHtml(currentUser.email)}</div>
             </div>
             <div class="profile-info-item">
               <div class="label">Target Career Track</div>
@@ -249,7 +249,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
 
           <div class="input-group">
             <label class="input-label" for="edit-profile-name">Full Name</label>
-            <input type="text" id="edit-profile-name" class="input-text" value="${currentUser.name || ''}" placeholder="e.g. John Doe" required />
+            <input type="text" id="edit-profile-name" class="input-text" value="${escapeHtml(currentUser.name || '')}" placeholder="e.g. John Doe" required />
           </div>
 
           <div class="input-group">
@@ -340,7 +340,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
               Change & Verify Email
             </h3>
             <p style="font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 1rem;">
-              Current Email: <strong style="color: #fff;">${currentUser.email}</strong>
+              Current Email: <strong style="color: #fff;">${escapeHtml(currentUser.email)}</strong>
             </p>
 
             ${!emailVerificationPending ? `
@@ -360,7 +360,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
                   Verification Code Dispatched
                 </div>
                 <p style="font-size: 0.78rem; color: var(--text-secondary); margin: 0; line-height: 1.4;">
-                  A genuine 6-digit verification code has been dispatched via Gmail to <strong style="color: var(--secondary);">${pendingNewEmail}</strong>. Code expires in 10 minutes.
+                  A genuine 6-digit verification code has been dispatched via Gmail to <strong style="color: var(--secondary);">${escapeHtml(pendingNewEmail)}</strong>. Code expires in 10 minutes.
                 </p>
               </div>
 

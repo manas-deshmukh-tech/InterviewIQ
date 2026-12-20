@@ -1,7 +1,8 @@
 import { SpeechEngine } from './speechEngine.js';
+import { escapeHtml } from './dashboardAnalytics.js';
 import { SUPPORTED_SPEECH_LANGS } from './speechTranscriptNormalizer.js';
 import { evaluateAnswer, evaluateAnswerAsync } from './scoringEngine.js';
-import { FaceAnalysisEngine, renderFaceAlertOverlay } from './faceAnalysisEngine.js';
+import { FaceAnalysisEngine, renderFaceAlertOverlay, cleanupFaceBoundingBoxes } from './faceAnalysisEngine.js';
 import {
   renderTelemetryMetricsHTML,
   renderSpeechLangOptionsHTML,
@@ -332,7 +333,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     illuminationScore: 88,
     framingScore: 92,
     stabilityScore: 90,
-    audioPresenceScore: 85,
+    audioPresenceScore: null,
     cameraActive: false,
     faceDetected: false,
     dominantState: 'Initializing...',
@@ -342,6 +343,9 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
   };
 
   let demoCanvas = null;
+  let latestMicVolume = null;
+  let micVolumeSum = 0;
+  let micVolumeCount = 0;
   let demoCanvasCtx = null;
   let demoLastLuma = null;
   let demoTelemetryInterval = null;
@@ -605,6 +609,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       demoTelemetryInterval = null;
     }
     const videoEl = container.querySelector('#demo-webcam-video');
+    cleanupFaceBoundingBoxes(container.querySelector('#demo-webcam-box'));
     stopAndClearMediaStream(videoStream, videoEl);
     videoStream = null;
     webcamInitPromise = null;
@@ -669,8 +674,10 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       videoAnalysisData.engagedScore = faceResult.engagedScore;
       videoAnalysisData.detectionConfidence = faceResult.detectionConfidence;
 
-      // Audio presence
-      videoAnalysisData.audioPresenceScore = interviewState === 'RECORDING' ? (liveTranscript ? 92 : 82) : 78;
+      // Audio presence derived from aggregated live microphone volume samples when recording
+      videoAnalysisData.audioPresenceScore = (interviewState === 'RECORDING' && micVolumeCount > 0)
+        ? Math.round(micVolumeSum / micVolumeCount)
+        : null;
 
       updateVideoMetrics(faceResult);
     } catch (e) {
@@ -861,14 +868,11 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     });
 
     container.querySelector('#demo-back-btn').addEventListener('click', () => {
-      focusMonitor.stop();
+      sessionState.cleanup();
       clearActiveDemoState();
       if (onPhaseChange) onPhaseChange('exited', sessionState);
       document.body.classList.remove('interview-no-scroll');
       document.documentElement.classList.remove('interview-no-scroll');
-      if (introSpeechTimer) clearTimeout(introSpeechTimer);
-      if (timerInterval) clearInterval(timerInterval);
-      if (avatarController) avatarController.destroy();
       if (onGoHome) onGoHome();
     });
   }
@@ -955,17 +959,11 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
     setSpeechWarningState(container.querySelector('#demo-speech-warning'), '');
     focusMonitor.suppressTemporarily(8000);
 
+    latestMicVolume = null;
+    micVolumeSum = 0;
+    micVolumeCount = 0;
     await speechEngine.startCandidateRecording({
       preserveTranscript: resumingPaused,
-      onStateChange: (st) => {
-        if (st === 'LISTENING') {
-          interviewState = 'RECORDING';
-          updateUIState();
-        } else if (st === 'ERROR' || st === 'UNSUPPORTED') {
-          interviewState = 'WAITING_FOR_ANSWER';
-          updateUIState();
-        }
-      },
       onTranscriptUpdate: ({ transcript, rawTranscript, fillers }) => {
         liveTranscript = transcript;
         liveRawTranscript = rawTranscript || transcript;
@@ -977,6 +975,13 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         if (fillerBadge) fillerBadge.textContent = `${fillers.length} fillers`;
       },
       onVolumeUpdate: (level) => {
+        if (typeof level === 'number' && Number.isFinite(level)) {
+          latestMicVolume = Math.max(0, Math.min(100, Math.round(level)));
+          micVolumeSum += latestMicVolume;
+          micVolumeCount += 1;
+        } else {
+          latestMicVolume = null;
+        }
         const bars = container.querySelectorAll('.demo-candidate-bar');
         bars.forEach((bar, i) => {
           const h = Math.min(28, Math.max(4, Math.round((level / 100) * 28 * (i % 2 === 0 ? 1 : 0.75))));
@@ -984,6 +989,11 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         });
       },
       onStateChange: (state) => {
+        if (state === 'LISTENING') {
+          interviewState = 'RECORDING';
+          updateUIState();
+          return;
+        }
         if (state === 'NO_SPEECH' && interviewState === 'RECORDING' && !liveTranscript) {
           const box = container.querySelector('#demo-transcript-box');
           setTranscriptBoxState(
@@ -993,7 +1003,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           );
           return;
         }
-        if ((state === 'UNSUPPORTED' || state === 'ERROR' || state === 'PAUSED') && interviewState === 'RECORDING' && !speechEngine.isListening) {
+        if (state === 'ERROR' || state === 'UNSUPPORTED' || (state === 'PAUSED' && interviewState === 'RECORDING' && !speechEngine.isListening)) {
           interviewState = 'WAITING_FOR_ANSWER';
           updateUIState();
         }
@@ -1017,6 +1027,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
   async function submitAnswer() {
     if (interviewState === 'EVALUATING') return;
+    const recordedAudioPresence = micVolumeCount > 0 ? Math.round(micVolumeSum / micVolumeCount) : null;
     interviewState = 'EVALUATING';
     speechPaused = false;
     speechWarning = '';
@@ -1033,18 +1044,28 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
     telemetry.rawTranscript = telemetry.rawTranscript || liveRawTranscript || spokenText;
     telemetry.transcript = effectiveText;
-    if (!effectiveText) {
+    if (!effectiveText || typedText) {
+      telemetry.rawTranscript = typedText || '';
+      telemetry.wordCount = effectiveText ? effectiveText.split(/\s+/).filter(Boolean).length : 0;
+      telemetry.durationSec = 0;
       telemetry.avgPaceWpm = 0;
       telemetry.fillerWordsCount = 0;
       telemetry.fillerWordsList = [];
+      telemetry.pausesCount = 0;
+      telemetry.responseDelaySec = null;
     }
 
-    telemetry.videoAnalysis = { ...videoAnalysisData };
+    telemetry.videoAnalysis = {
+      ...videoAnalysisData,
+      audioPresenceScore: recordedAudioPresence
+    };
 
     const evaluation = await evaluateAnswerAsync({
       questionObj: DEMO_QUESTIONS[currentQIndex],
       answerText: telemetry.transcript,
-      deliveryTelemetry: telemetry
+      deliveryTelemetry: telemetry,
+      demoSessionId,
+      demoToken
     });
 
     roundAnswers.push({
@@ -1426,9 +1447,9 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
                     <span id="demo-filler-count" class="badge active-filler-badge" style="font-size: 0.62rem;">0 fillers</span>
                   </div>
                 </div>
-                <div id="demo-speech-warning" class="active-speech-warning" style="display: ${speechWarning ? 'block' : 'none'};">${speechWarning}</div>
+                <div id="demo-speech-warning" class="active-speech-warning" style="display: ${speechWarning ? 'block' : 'none'};">${escapeHtml(speechWarning)}</div>
                 <div id="demo-transcript-box" class="active-transcript-content ${liveTranscript ? 'is-live-transcript' : 'is-standby'}">
-                  ${liveTranscript || 'Microphone will capture speech here when you begin speaking...'}
+                  ${liveTranscript ? escapeHtml(liveTranscript) : 'Microphone will capture speech here when you begin speaking...'}
                 </div>
               </div>
             </div>
@@ -1436,7 +1457,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
             <!-- Manual / Text Buffer Override -->
             <div style="display: flex; flex-direction: column; height: 100%; min-height: 0;">
               <label class="input-label active-panel-kicker" style="margin-bottom: 0.25rem;">✍️ Or Type Your Answer:</label>
-              <textarea id="demo-manual-input" class="input-textarea" rows="3" style="flex: 1 1 auto; resize: none; min-height: 0; font-size: 0.86rem; padding: 0.55rem 0.75rem;" placeholder="If you prefer typing, share your background, experience, key skills, and impact here...">${manualAnswerBuffer}</textarea>
+              <textarea id="demo-manual-input" class="input-textarea" rows="3" style="flex: 1 1 auto; resize: none; min-height: 0; font-size: 0.86rem; padding: 0.55rem 0.75rem;" placeholder="If you prefer typing, share your background, experience, key skills, and impact here...">${escapeHtml(manualAnswerBuffer)}</textarea>
             </div>
 
           </div>
