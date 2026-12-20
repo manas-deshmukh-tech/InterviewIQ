@@ -78,6 +78,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
   const existing = document.getElementById('edit-profile-modal-root');
   if (existing) existing.remove();
 
+  const triggerEl = document.activeElement;
   const root = document.createElement('div');
   root.id = 'edit-profile-modal-root';
   root.className = 'modal-overlay';
@@ -121,13 +122,67 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
     }, 1000);
   }
 
+  function getFocusableElements() {
+    return Array.from(
+      root.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter(el => el.style?.display !== 'none' && el.type !== 'hidden');
+  }
+
+  function closeModal() {
+    if (typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', handleKeydown);
+    }
+    cleanupCooldown();
+    root.remove();
+    if (triggerEl && triggerEl.isConnected && typeof triggerEl.focus === 'function') {
+      triggerEl.focus();
+    }
+  }
+
+  function handleKeydown(e) {
+    if (!root.isConnected) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (pendingGenerateConfirm) {
+        pendingGenerateConfirm = false;
+        render();
+        const genBtn = root.querySelector('#btn-generate-avatar');
+        if (genBtn && typeof genBtn.focus === 'function') genBtn.focus();
+        return;
+      }
+      closeModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusable = getFocusableElements();
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !root.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !root.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', handleKeydown);
+  }
+
   function render() {
     root.innerHTML = `
-      <div class="modal-content glass-card" style="padding: 2.2rem; max-width: 600px; position: relative;">
+      <div class="modal-content glass-card" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" style="padding: 2.2rem; max-width: 600px; position: relative;">
         <!-- Header with Title & Top-Right Action Options -->
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border-subtle); gap: 1rem; flex-wrap: wrap;">
           <div>
-            <h2 style="font-size: 1.5rem; font-weight: 700; color: #fff; margin: 0;">
+            <h2 id="profile-modal-title" style="font-size: 1.5rem; font-weight: 700; color: var(--text-main); margin: 0;">
               My Profile
             </h2>
             <p style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 0.2rem; margin-bottom: 0;">
@@ -145,7 +200,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a5 5 0 0 1 5 5v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5z"></path></svg>
               Manage Account
             </button>
-            <button type="button" id="close-profile-modal" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.4rem; padding: 0.2rem 0.4rem; line-height: 1; margin-left: 0.25rem;">✕</button>
+            <button type="button" id="close-profile-modal" aria-label="Close profile dialog" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.4rem; padding: 0.2rem 0.4rem; line-height: 1; margin-left: 0.25rem;">✕</button>
           </div>
         </div>
 
@@ -214,7 +269,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
           <div class="profile-avatar-wrapper">
             <img src="${escapeHtml(selectedAvatar)}" alt="${escapeHtml(currentUser.name || 'Candidate')}" id="profile-avatar-img" class="profile-avatar-preview" />
             <div class="profile-avatar-actions">
-              <div style="font-size: 0.85rem; font-weight: 600; color: #fff;">Profile Photo</div>
+              <div style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">Profile Photo</div>
               <div class="profile-avatar-btn-row" style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
                 <label class="btn ${!isUploadedPhoto ? 'btn-primary' : 'btn-secondary'} btn-sm btn-upload-label" for="avatar-file-input" id="btn-upload-avatar-label" tabindex="0" role="button" aria-label="Upload custom profile photo">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
@@ -301,7 +356,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
         <div class="fade-in">
           <!-- Change Password Card -->
           <div class="manage-account-card">
-            <h3 style="font-size: 1rem; font-weight: 700; color: #fff; margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.5rem;">
+            <h3 style="font-size: 1rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.5rem;">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--primary-light)" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
               Change Password
             </h3>
@@ -335,12 +390,12 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
 
           <!-- Change & Verify Email Card -->
           <div class="manage-account-card">
-            <h3 style="font-size: 1rem; font-weight: 700; color: #fff; margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.5rem;">
+            <h3 style="font-size: 1rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.5rem;">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--secondary)" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
               Change & Verify Email
             </h3>
             <p style="font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 1rem;">
-              Current Email: <strong style="color: #fff;">${escapeHtml(currentUser.email)}</strong>
+              Current Email: <strong style="color: var(--text-main);">${escapeHtml(currentUser.email)}</strong>
             </p>
 
             ${!emailVerificationPending ? `
@@ -355,7 +410,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
               </form>
             ` : `
               <div style="background: rgba(6,182,212,0.08); border: 1px solid rgba(6,182,212,0.25); border-radius: var(--radius-sm); padding: 0.85rem; margin-bottom: 1rem;">
-                <div style="font-size: 0.82rem; color: #fff; font-weight: 600; margin-bottom: 0.25rem; display: flex; align-items: center; gap: 0.4rem;">
+                <div style="font-size: 0.82rem; color: var(--text-main); font-weight: 600; margin-bottom: 0.25rem; display: flex; align-items: center; gap: 0.4rem;">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--secondary)" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
                   Verification Code Dispatched
                 </div>
@@ -411,10 +466,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
 
   function bindTabEvents() {
     const closeBtn = root.querySelector('#close-profile-modal');
-    const close = () => {
-      cleanupCooldown();
-      root.remove();
-    };
+    const close = () => closeModal();
     if (closeBtn) closeBtn.addEventListener('click', close);
     root.addEventListener('click', (e) => {
       if (e.target === root) close();

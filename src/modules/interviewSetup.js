@@ -326,7 +326,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="
                 width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.9rem;
                 background: ${currentStep === 1 ? 'linear-gradient(135deg, #0284c7, #6366f1)' : (currentStep > 1 ? '#10b981' : 'rgba(255,255,255,0.06)')};
-                color: #ffffff;
+                color: var(--text-main);
                 box-shadow: ${currentStep === 1 ? '0 0 16px rgba(2,132,199,0.45)' : 'none'};
               ">
                 ${currentStep > 1 ? '✓' : '1'}
@@ -486,7 +486,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="display: flex; align-items: center; gap: 0.65rem;">
                 <span style="font-size: 1.25rem;">${(ROLE_CATEGORIES.find(c => c.id === activeRoleFilter) || ROLE_CATEGORIES[0]).icon}</span>
                 <span style="font-size: 0.86rem; color: var(--text-secondary);">
-                  <strong style="color: #fff;">${(ROLE_CATEGORIES.find(c => c.id === activeRoleFilter) || ROLE_CATEGORIES[0]).label}:</strong>
+                  <strong style="color: var(--text-main);">${(ROLE_CATEGORIES.find(c => c.id === activeRoleFilter) || ROLE_CATEGORIES[0]).label}:</strong>
                   ${(ROLE_CATEGORIES.find(c => c.id === activeRoleFilter) || ROLE_CATEGORIES[0]).description}
                 </span>
               </div>
@@ -539,7 +539,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
                         display: flex;
                         align-items: center;
                         justify-content: center;
-                        color: #ffffff;
+                        color: var(--text-main);
                         font-size: 0.72rem;
                         font-weight: 800;
                         flex-shrink: 0;
@@ -596,7 +596,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.6rem;">
                 <span style="font-size: 1.3rem;">✨</span>
                 <div>
-                  <strong style="color: #ffffff; font-size: 0.98rem;">Define Your Custom Target Role</strong>
+                  <strong style="color: var(--text-main); font-size: 0.98rem;">Define Your Custom Target Role</strong>
                   <div style="font-size: 0.78rem; color: #d8b4fe;">Enter any job title to generate calibrated AI interview questions and rubrics.</div>
                 </div>
               </div>
@@ -624,7 +624,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.8rem; gap: 0.75rem; flex-wrap: wrap;">
             <div style="display: flex; align-items: center; gap: 0.6rem;">
               <span style="font-size: 1.35rem;">📄</span>
-              <h3 class="resume-parser-heading" style="font-size: 1.2rem; font-weight: 800; color: #fff; margin: 0;">Resume Parser &amp; Project Hook (Optional)</h3>
+              <h3 class="resume-parser-heading" style="font-size: 1.2rem; font-weight: 800; color: var(--text-main); margin: 0;">Resume Parser &amp; Project Hook (Optional)</h3>
             </div>
             <span class="badge badge-emerald">PDF / DOCX</span>
           </div>
@@ -676,7 +676,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             <span style="font-size: 1.8rem;">${selectedRole.icon}</span>
             <div>
               <div style="font-size: 0.74rem; text-transform: uppercase; font-weight: 700; color: var(--secondary);">Selected Target Role</div>
-              <div style="font-size: 1.15rem; font-weight: 800; color: #ffffff;">${escapeHtml(effectiveRoleName)}</div>
+              <div style="font-size: 1.15rem; font-weight: 800; color: var(--text-main);">${escapeHtml(effectiveRoleName)}</div>
             </div>
           </div>
 
@@ -706,7 +706,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             <span style="font-size: 1.8rem;">${selectedRole.icon}</span>
             <div>
               <div style="font-size: 0.72rem; text-transform: uppercase; font-weight: 700; color: var(--secondary);">Target Role For This Round</div>
-              <div style="font-size: 1.2rem; font-weight: 800; color: #fff;">${escapeHtml(effectiveRoleName)}</div>
+              <div style="font-size: 1.2rem; font-weight: 800; color: var(--text-main);">${escapeHtml(effectiveRoleName)}</div>
             </div>
           </div>
 
@@ -766,7 +766,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
                       width: 22px; height: 22px; border-radius: 50%;
                       border: 1.5px solid ${isSelected ? 'var(--primary-light)' : 'var(--border-subtle)'};
                       background: ${isSelected ? 'var(--primary)' : 'transparent'};
-                      display: flex; align-items: center; justify-content: center; color: #fff; font-size: 0.72rem; font-weight: 800;
+                      display: flex; align-items: center; justify-content: center; color: var(--text-main); font-size: 0.72rem; font-weight: 800;
                     ">
                       ${isSelected ? '✓' : ''}
                     </div>
@@ -833,7 +833,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
                 <label style="display: flex; align-items: flex-start; gap: 0.75rem; cursor: pointer; font-size: 0.82rem; color: var(--text-secondary); line-height: 1.4;">
                   <input type="checkbox" id="setup-save-rec" ${saveRecording ? 'checked' : ''} style="margin-top: 3px; accent-color: var(--primary);" />
                   <span>
-                    <strong style="color: #fff;">Opt-in Audio Recording:</strong> Replay responses after interview to inspect vocal inflection and pacing.
+                    <strong style="color: var(--text-main);">Opt-in Audio Recording:</strong> Replay responses after interview to inspect vocal inflection and pacing.
                   </span>
                 </label>
               </div>
@@ -844,7 +844,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             <div class="glass-card" style="padding: 1.5rem; border-radius: var(--radius-lg); border-left: 4px solid var(--secondary); background: linear-gradient(135deg, rgba(2,132,199,0.08) 0%, rgba(15,23,42,0.6) 100%);">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.95rem;">
                 <div>
-                  <label class="input-label" style="margin: 0; display: block; font-weight: 800; font-size: 0.95rem; color: #fff;">Calibrated AI Evaluator &amp; Voice</label>
+                  <label class="input-label" style="margin: 0; display: block; font-weight: 800; font-size: 0.95rem; color: var(--text-main);">Calibrated AI Evaluator &amp; Voice</label>
                   <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">Assigned automatically to match your target domain.</div>
                 </div>
                 <span class="badge badge-emerald" style="font-size: 0.68rem;">✓ Auto-Allotted</span>
@@ -857,7 +857,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
                 />
                 <div style="flex: 1; min-width: 0;">
                   <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                    <span style="font-weight: 800; font-size: 1.08rem; color: #fff;">${assignedInterviewer.name}</span>
+                    <span style="font-weight: 800; font-size: 1.08rem; color: var(--text-main);">${assignedInterviewer.name}</span>
                     <span class="badge ${assignedInterviewer.gender === 'male' ? 'badge-cyan' : 'badge-purple'}" style="font-size: 0.64rem; padding: 0.15rem 0.5rem;">
                       ${assignedInterviewer.gender === 'male' ? '👨 Male Voice' : '👩 Female Voice'}
                     </span>
@@ -870,7 +870,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <!-- Note: Hybrid Answering Mode Accessible Live During Interview -->
               <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; gap: 0.65rem; font-size: 0.76rem; color: var(--text-muted);">
                 <span style="font-size: 1.15rem;">⚡</span>
-                <span style="line-height: 1.4;"><strong style="color: #e2e8f0;">Hybrid Answering Flow:</strong> You can switch freely between <em>Direct Auto-Listen</em> and <em>Click to Speak</em> anytime directly inside the active interview screen.</span>
+                <span style="line-height: 1.4;"><strong style="color: var(--text-secondary);">Hybrid Answering Flow:</strong> You can switch freely between <em>Direct Auto-Listen</em> and <em>Click to Speak</em> anytime directly inside the active interview screen.</span>
               </div>
             </div>
 
@@ -918,7 +918,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             🎯
           </div>
 
-          <h2 style="font-size: 1.9rem; font-weight: 800; color: #fff; margin: 0 0 0.5rem; letter-spacing: -0.02em;">
+          <h2 style="font-size: 1.9rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.5rem; letter-spacing: -0.02em;">
             Ready to Begin Your Interview
           </h2>
           <p style="font-size: 1.02rem; color: var(--text-secondary); max-width: 600px; margin: 0 auto 2rem; line-height: 1.5;">
@@ -932,7 +932,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: var(--secondary); margin-bottom: 0.35rem;">Target Role</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">${selectedRole.icon}</span>
-                <strong style="color: #fff; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(effectiveRoleName)}</strong>
+                <strong style="color: var(--text-main); font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(effectiveRoleName)}</strong>
               </div>
             </div>
 
@@ -940,7 +940,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: var(--primary-light); margin-bottom: 0.35rem;">Seniority Level</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">🎖️</span>
-                <strong style="color: #fff; font-size: 0.92rem;">${escapeHtml(selectedLevel)}</strong>
+                <strong style="color: var(--text-main); font-size: 0.92rem;">${escapeHtml(selectedLevel)}</strong>
               </div>
             </div>
 
@@ -948,7 +948,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: #34d399; margin-bottom: 0.35rem;">Duration & Questions</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">⏱️</span>
-                <strong style="color: #fff; font-size: 0.92rem;">${questions.length} Qs • ${timerMinutes} Mins</strong>
+                <strong style="color: var(--text-main); font-size: 0.92rem;">${questions.length} Qs • ${timerMinutes} Mins</strong>
               </div>
             </div>
 
@@ -957,7 +957,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">⚡</span>
                 <div>
-                  <strong style="color: #fff; font-size: 0.92rem; display: block;">Hybrid Active</strong>
+                  <strong style="color: var(--text-main); font-size: 0.92rem; display: block;">Hybrid Active</strong>
                   <span style="font-size: 0.66rem; color: #7dd3fc; font-weight: 600;">Switchable live</span>
                 </div>
               </div>
@@ -972,7 +972,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
                   style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 1.5px solid rgba(255,255,255,0.25);" 
                 />
                 <div style="min-width: 0;">
-                  <strong style="color: #fff; font-size: 0.92rem; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${activePersonaObj.name}</strong>
+                  <strong style="color: var(--text-main); font-size: 0.92rem; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${activePersonaObj.name}</strong>
                   <span style="font-size: 0.66rem; color: ${activePersonaObj.gender === 'male' ? '#38bdf8' : '#e879f9'}; font-weight: 700;">
                     ${activePersonaObj.gender === 'male' ? '👨 Male Voice' : '👩 Female Voice'}
                   </span>

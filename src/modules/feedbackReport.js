@@ -152,7 +152,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 </span>
               ` : ''}
             </div>
-            <h3 style="font-size: 1.15rem; font-weight: 700; color: #fff; line-height: 1.4; margin: 0;">
+            <h3 style="font-size: 1.15rem; font-weight: 700; color: var(--text-main); line-height: 1.4; margin: 0;">
               ${escapeHtml(qText)}
             </h3>
           </div>
@@ -189,7 +189,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               ⚠️ Question was not attempted. No technical content was provided to evaluate, resulting in 0/100 marks for all rubric pillars.
             </div>
           ` : (!hasEval ? `
-            <div style="padding: 1rem; background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: var(--radius-sm); font-size: 0.84rem; color: #94a3b8;">
+            <div style="padding: 1rem; background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: var(--radius-sm); font-size: 0.84rem; color: var(--text-secondary);">
               ℹ️ Evaluation data unavailable for this answer. Scores and evidence were not recorded or returned by the scoring service.
             </div>
           ` : `
@@ -200,7 +200,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
                     <span style="font-size: 0.68rem; color: #38bdf8; text-transform: uppercase; font-weight: 700;">Pillar 1 (Weight 40%)</span>
-                    <div style="font-weight: 700; font-size: 0.95rem; color: #fff;">Technical Correctness</div>
+                    <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Technical Correctness</div>
                   </div>
                   <div style="font-size: 1.3rem; font-weight: 800; color: #38bdf8; font-family: var(--font-mono);">
                     ${rubric?.correctness?.score ?? qMetrics.correctness ?? '—'}%
@@ -224,7 +224,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
                     <span style="font-size: 0.68rem; color: #c084fc; text-transform: uppercase; font-weight: 700;">Pillar 2 (Weight 25%)</span>
-                    <div style="font-weight: 700; font-size: 0.95rem; color: #fff;">Engineering Depth</div>
+                    <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Engineering Depth</div>
                   </div>
                   <div style="font-size: 1.3rem; font-weight: 800; color: #c084fc; font-family: var(--font-mono);">
                     ${rubric?.depth?.score ?? qMetrics.depth ?? '—'}%
@@ -248,7 +248,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
                     <span style="font-size: 0.68rem; color: #34d399; text-transform: uppercase; font-weight: 700;">Pillar 3 (Weight 15%)</span>
-                    <div style="font-weight: 700; font-size: 0.95rem; color: #fff;">Articulation &amp; Clarity</div>
+                    <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Articulation &amp; Clarity</div>
                   </div>
                   <div style="font-size: 1.3rem; font-weight: 800; color: #34d399; font-family: var(--font-mono);">
                     ${rubric?.clarity?.score ?? qMetrics.clarity ?? '—'}%
@@ -272,7 +272,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
                     <span style="font-size: 0.68rem; color: #fbbf24; text-transform: uppercase; font-weight: 700;">Pillar 4 (Weight 20%)</span>
-                    <div style="font-weight: 700; font-size: 0.95rem; color: #fff;">Examples &amp; Evidence</div>
+                    <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Examples &amp; Evidence</div>
                   </div>
                   <div style="font-size: 1.3rem; font-weight: 800; color: #fbbf24; font-family: var(--font-mono);">
                     ${rubric?.examples?.score ?? qMetrics.examples ?? '—'}%
@@ -299,7 +299,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
         ${isUnattempted ? '' : (hasEval && evaluation.evidenceDossier ? `
           <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--radius-sm); padding: 1rem 1.25rem; margin-bottom: 1.2rem;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; flex-wrap: wrap; gap: 0.5rem;">
-              <span style="font-size: 0.76rem; font-weight: 700; color: #cbd5e1; text-transform: uppercase;">
+              <span style="font-size: 0.76rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase;">
                 Empirical Evidence Extracted From Answer
               </span>
               <span style="font-size: 0.74rem; color: var(--secondary); font-weight: 700;">
@@ -323,7 +323,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <label style="font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Verified Quotes:</label>
                 <div style="display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.25rem;">
                   ${evaluation.evidenceDossier.exactCandidateQuotes.map(q => `
-                    <div style="background: rgba(0,0,0,0.2); border-left: 2px solid var(--secondary); padding: 0.4rem 0.65rem; border-radius: 3px; font-size: 0.78rem; color: #e2e8f0; font-style: italic;">
+                    <div style="background: rgba(0,0,0,0.2); border-left: 2px solid var(--secondary); padding: 0.4rem 0.65rem; border-radius: 3px; font-size: 0.78rem; color: var(--text-secondary); font-style: italic;">
                       "${escapeHtml(q)}"
                     </div>
                   `).join('')}
@@ -345,13 +345,13 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
         <!-- Question-Specific Coaching Directives -->
         ${hasEval && Array.isArray(evaluation.coachingTips) && evaluation.coachingTips.length > 0 ? `
           <div>
-            <div style="font-size: 0.74rem; font-weight: 700; color: #cbd5e1; text-transform: uppercase; margin-bottom: 0.5rem;">
+            <div style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; margin-bottom: 0.5rem;">
               Coaching Recommendations for this Question
             </div>
             <div style="display: flex; flex-direction: column; gap: 0.5rem;">
               ${evaluation.coachingTips.map(tip => `
                 <div style="padding: 0.65rem 0.9rem; background: rgba(255,255,255,0.02); border-left: 3px solid var(--primary); border-radius: 3px; font-size: 0.8rem;">
-                  <strong style="color: #fff;">${escapeHtml(tip.type || 'Recommendation')}:</strong> <span style="color: var(--text-secondary);">${escapeHtml(tip.action || tip)}</span>
+                  <strong style="color: var(--text-main);">${escapeHtml(tip.type || 'Recommendation')}:</strong> <span style="color: var(--text-secondary);">${escapeHtml(tip.action || tip)}</span>
                 </div>
               `).join('')}
             </div>
@@ -382,7 +382,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 </span>
               ` : ''}
             </div>
-            <h1 style="font-size: 1.85rem; font-weight: 800; color: #fff; margin: 0;">${escapeHtml(report.title || 'Interview Evaluation Report')}</h1>
+            <h1 style="font-size: 1.85rem; font-weight: 800; color: var(--text-main); margin: 0;">${escapeHtml(report.title || 'Interview Evaluation Report')}</h1>
             <p style="font-size: 0.84rem; color: var(--text-secondary); margin-top: 0.2rem;">
               Evaluated under <strong>${escapeHtml(report.persona || 'AI Interviewer')}</strong> • Project Anchor: <strong>${escapeHtml(report.projectName || 'Production Architecture')}</strong>
             </p>
@@ -417,7 +417,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <span>/ 100</span>
               </div>
             </div>
-            <div style="margin-top: 0.65rem; font-weight: 700; color: #fff; font-size: 0.95rem;">Composite Score</div>
+            <div style="margin-top: 0.65rem; font-weight: 700; color: var(--text-main); font-size: 0.95rem;">Composite Score</div>
             <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Standardized Content Evaluation</div>
           </div>
 
@@ -430,7 +430,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               </span>
             </div>
 
-            <h3 style="font-size: 1.2rem; font-weight: 700; color: #fff; margin-bottom: 0.4rem;">
+            <h3 style="font-size: 1.2rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.4rem;">
               Technical &amp; Communication Evaluation Summary
             </h3>
             <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.5; margin: 0;">
@@ -449,7 +449,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               </div>
               <div style="display: flex; justify-content: space-between; font-size: 0.82rem;">
                 <span style="color: var(--text-secondary);">Response Delay:</span>
-                <strong style="color: #fff;">${typeof metrics.responseDelaySec === 'number' ? `${metrics.responseDelaySec}s` : '—'}</strong>
+                <strong style="color: var(--text-main);">${typeof metrics.responseDelaySec === 'number' ? `${metrics.responseDelaySec}s` : '—'}</strong>
               </div>
               <div style="display: flex; justify-content: space-between; font-size: 0.82rem;">
                 <span style="color: var(--text-secondary);">Filler Words:</span>
@@ -457,7 +457,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               </div>
               <div style="display: flex; justify-content: space-between; font-size: 0.82rem;">
                 <span style="color: var(--text-secondary);">Hesitancy Pauses:</span>
-                <strong style="color: #fff;">${metrics.pausesCount ?? 0} events</strong>
+                <strong style="color: var(--text-main);">${metrics.pausesCount ?? 0} events</strong>
               </div>
             </div>
           </div>
@@ -468,7 +468,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem; flex-wrap: wrap; gap: 0.5rem;">
             <div>
               <span class="badge badge-emerald" style="margin-bottom: 0.25rem;">Visual Proctoring Telemetry</span>
-              <h3 style="font-size: 1.15rem; font-weight: 700; color: #fff; margin: 0;">
+              <h3 style="font-size: 1.15rem; font-weight: 700; color: var(--text-main); margin: 0;">
                 Face Demeanor &amp; Posture Stability Telemetry
               </h3>
             </div>
@@ -534,7 +534,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem;">
               <div>
                 <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
-                  <span class="badge" style="background: rgba(99,102,241,0.2); border: 1px solid rgba(99,102,241,0.4); color: #fff; font-weight: 800;">
+                  <span class="badge" style="background: rgba(99,102,241,0.2); border: 1px solid rgba(99,102,241,0.4); color: var(--text-main); font-weight: 800;">
                     Attempt ${attemptNum}
                   </span>
                   <span class="badge" style="background: ${progression.scenario === 'C' ? 'rgba(16,185,129,0.2)' : 'rgba(56,189,248,0.2)'}; color: ${progression.scenario === 'C' ? '#34d399' : '#38bdf8'}; font-weight: 700;">
@@ -546,7 +546,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                     </span>
                   ` : ''}
                 </div>
-                <h3 style="font-size: 1.25rem; font-weight: 800; color: #fff; margin: 0 0 0.4rem;">
+                <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.4rem;">
                   ${progression.headline}
                 </h3>
                 <p style="font-size: 0.9rem; color: var(--text-secondary); margin: 0; line-height: 1.5; max-width: 850px;">
@@ -568,7 +568,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <div style="background: rgba(0,0,0,0.25); padding: 0.85rem 1.1rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
                   <div style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Score Progression</div>
                   <div style="display: flex; align-items: baseline; gap: 0.6rem; margin-top: 0.25rem;">
-                    <span style="font-size: 1.4rem; font-weight: 800; color: #94a3b8;">Attempt 1: ${progression.a1Score}%</span>
+                    <span style="font-size: 1.4rem; font-weight: 800; color: var(--text-secondary);">Attempt 1: ${progression.a1Score}%</span>
                     <span style="font-size: 1.2rem; color: var(--text-muted);">→</span>
                     <span style="font-size: 1.6rem; font-weight: 800; color: #34d399;">Attempt ${attemptNum}: ${report.overallScore}%</span>
                   </div>
@@ -576,7 +576,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
 
                 <div style="background: rgba(0,0,0,0.25); padding: 0.85rem 1.1rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
                   <div style="font-size: 0.72rem; color: #34d399; text-transform: uppercase; font-weight: 700;">✓ Resolved Weaknesses</div>
-                  <div style="font-size: 0.85rem; color: #fff; margin-top: 0.35rem; line-height: 1.4;">
+                  <div style="font-size: 0.85rem; color: var(--text-main); margin-top: 0.35rem; line-height: 1.4;">
                     ${(progression.resolvedWeaknesses && progression.resolvedWeaknesses.length > 0) 
                       ? progression.resolvedWeaknesses.map(rw => `<span class="badge badge-emerald" style="margin: 2px;">✓ ${rw.topic} (+${rw.improvement}%)</span>`).join('') 
                       : '<span style="color: var(--text-muted);">None yet resolved</span>'}
@@ -585,7 +585,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
 
                 <div style="background: rgba(0,0,0,0.25); padding: 0.85rem 1.1rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
                   <div style="font-size: 0.72rem; color: #f43f5e; text-transform: uppercase; font-weight: 700;">⚠️ Recurring Weaknesses</div>
-                  <div style="font-size: 0.85rem; color: #fff; margin-top: 0.35rem; line-height: 1.4;">
+                  <div style="font-size: 0.85rem; color: var(--text-main); margin-top: 0.35rem; line-height: 1.4;">
                     ${(progression.recurringWeaknesses && progression.recurringWeaknesses.length > 0)
                       ? progression.recurringWeaknesses.map(rw => `<span class="badge" style="background: rgba(244,63,94,0.2); color: #f43f5e; border: 1px solid rgba(244,63,94,0.4); margin: 2px;">⚠️ ${rw.topic} (${rw.currentScore}%)</span>`).join('')
                       : '<span style="color: #34d399;">Zero recurring gaps detected</span>'}
@@ -602,7 +602,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
         <div class="glass-card" style="padding: 1.8rem; margin-bottom: 1.8rem;">
           <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 0.75rem;">
             <div>
-              <h3 style="font-size: 1.25rem; font-weight: 800; color: #fff; margin: 0 0 0.25rem;">
+              <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.25rem;">
                 Topic-Level Weakness Detection &amp; Mastery Matrix
               </h3>
               <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0;">
@@ -648,7 +648,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               return `
                 <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-left: 3px solid ${col}; border-radius: var(--radius-md); padding: 1.1rem;">
                   <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; margin-bottom: 0.5rem;">
-                    <strong style="color: #fff; font-size: 0.95rem;">${t.topic}</strong>
+                    <strong style="color: var(--text-main); font-size: 0.95rem;">${t.topic}</strong>
                     <span style="font-size: 1.15rem; font-weight: 800; color: ${col}; font-family: var(--font-mono);">${score}%</span>
                   </div>
                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
@@ -673,7 +673,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           <div class="glass-card" style="padding: 1.8rem; margin-bottom: 1.8rem;">
             <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem;">
               <span style="font-size: 1.4rem;">📚</span>
-              <h3 style="font-size: 1.25rem; font-weight: 800; color: #fff; margin: 0;">
+              <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin: 0;">
                 Personalized Adaptive Learning Plan
               </h3>
             </div>
@@ -686,7 +686,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <div style="background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--radius-md); padding: 1.35rem;">
                   <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem;">
                     <div style="display: flex; align-items: center; gap: 0.6rem;">
-                      <h4 style="font-size: 1.05rem; font-weight: 700; color: #fff; margin: 0;">${plan.topic}</h4>
+                      <h4 style="font-size: 1.05rem; font-weight: 700; color: var(--text-main); margin: 0;">${plan.topic}</h4>
                       <span class="badge" style="background: ${plan.urgency.includes('High') ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)'}; color: ${plan.urgency.includes('High') ? '#ef4444' : '#f59e0b'}; border: 1px solid ${plan.urgency.includes('High') ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'}; font-size: 0.7rem; font-weight: 800;">
                         ${plan.urgency}
                       </span>
@@ -727,7 +727,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
         <div style="margin-bottom: 2rem;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
             <div>
-              <h2 style="font-size: 1.35rem; font-weight: 800; color: #fff; margin: 0;">
+              <h2 style="font-size: 1.35rem; font-weight: 800; color: var(--text-main); margin: 0;">
                 Question-Wise Comprehensive Report (${answers.length} Question${answers.length > 1 ? 's' : ''})
               </h2>
               <p style="font-size: 0.8rem; color: var(--text-secondary); margin: 0.2rem 0 0;">

@@ -328,7 +328,7 @@ def _init_db_body(conn: UnifiedConnection):
                 password_hash VARCHAR(255) NOT NULL,
                 role VARCHAR(32) NOT NULL DEFAULT 'Candidate',
                 verified TINYINT(1) NOT NULL DEFAULT 1,
-                verification_otp VARCHAR(10) NULL,
+                verification_otp VARCHAR(128) NULL,
                 otp_expires_at VARCHAR(35) NULL,
                 consent_date VARCHAR(35) NULL,
                 target_role VARCHAR(100) NULL DEFAULT NULL,
@@ -347,6 +347,19 @@ def _init_db_body(conn: UnifiedConnection):
                 INDEX idx_users_role (role)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """)
+
+        # Idempotent migration: widen legacy VARCHAR(10) verification_otp for hashed OTP digests
+        cursor.execute("""
+            SELECT CHARACTER_MAXIMUM_LENGTH
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'users'
+              AND COLUMN_NAME = 'verification_otp'
+        """)
+        otp_col = cursor.fetchone()
+        otp_len = otp_col["CHARACTER_MAXIMUM_LENGTH"] if isinstance(otp_col, dict) else (otp_col[0] if otp_col else None)
+        if otp_len is not None and otp_len < 128:
+            cursor.execute("ALTER TABLE users MODIFY COLUMN verification_otp VARCHAR(128) NULL;")
 
         # Idempotent column upgrades for OTP rate limiting & pending email change
         for col_name, col_type in [
