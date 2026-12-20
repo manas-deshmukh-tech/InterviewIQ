@@ -85,11 +85,11 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
               <span class="badge badge-cyan">${currentUser.role} Control Center</span>
               <span class="badge badge-emerald">Verified Account</span>
             </div>
-            <h1 style="font-size: 2.2rem; font-weight: 800; color: #fff; letter-spacing: -0.02em;">
+            <h1 style="font-size: 2.2rem; font-weight: 800; color: var(--text-main); letter-spacing: -0.02em;">
               Welcome back, ${currentUser.name || (currentUser.email ? currentUser.email.split('@')[0] : 'Candidate')}
             </h1>
             <p style="font-size: 0.95rem; color: var(--text-secondary); margin-top: 0.2rem;">
-              Target Track: <strong style="color: #fff;">${currentUser.targetRole || 'Not set'}</strong> • Level: <strong style="color: #fff;">${currentUser.level || 'Not set'}</strong>
+              Target Track: <strong style="color: var(--text-main);">${currentUser.targetRole || 'Not set'}</strong> • Level: <strong style="color: var(--text-main);">${currentUser.level || 'Not set'}</strong>
             </p>
           </div>
 
@@ -106,7 +106,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
           <div class="glass-card" style="padding: 1.6rem 2rem; margin-bottom: 2rem; border-left: 5px solid ${activeRecommendation.scenario === 'C' || activeRecommendation.scenario === 'D' ? '#10b981' : (activeRecommendation.scenario === 'B' ? '#ef4444' : '#f59e0b')}; background: linear-gradient(135deg, rgba(15,23,42,0.6) 0%, rgba(30,41,59,0.35) 100%); display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; flex-wrap: wrap;">
             <div style="flex: 1; min-width: 300px;">
               <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
-                <span class="badge" style="background: rgba(99,102,241,0.25); color: #fff; font-weight: 800; border: 1px solid rgba(99,102,241,0.5);">
+                <span class="badge" style="background: rgba(99,102,241,0.25); color: var(--text-main); font-weight: 800; border: 1px solid rgba(99,102,241,0.5);">
                   Adaptive Intelligence
                 </span>
                 <span class="badge" style="background: ${activeRecommendation.scenario === 'C' ? 'rgba(16,185,129,0.2)' : 'rgba(56,189,248,0.2)'}; color: ${activeRecommendation.scenario === 'C' ? '#34d399' : '#38bdf8'}; font-weight: 700;">
@@ -118,7 +118,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
                   </span>
                 ` : ''}
               </div>
-              <h3 style="font-size: 1.25rem; font-weight: 800; color: #fff; margin: 0 0 0.35rem;">
+              <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.35rem;">
                 ${activeRecommendation.headline}
               </h3>
               <p style="font-size: 0.9rem; color: var(--text-secondary); margin: 0; line-height: 1.45;">
@@ -140,7 +140,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
           
           <div class="glass-card" style="padding: 1.4rem;">
             <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Completed Rounds</div>
-            <div style="font-size: 2rem; font-weight: 800; color: #fff; margin-top: 0.35rem;">${interviews.length}</div>
+            <div style="font-size: 2rem; font-weight: 800; color: var(--text-main); margin-top: 0.35rem;">${interviews.length}</div>
             <div style="font-size: 0.75rem; color: #34d399; margin-top: 0.2rem;">Across ${Object.values(categoryStats).filter(c => c.count > 0).length} technical tracks</div>
           </div>
 
@@ -152,7 +152,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
 
           <div class="glass-card" style="padding: 1.4rem;">
             <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Avg Verbal Pace</div>
-            <div style="font-size: 2rem; font-weight: 800; color: #fff; margin-top: 0.35rem;">
+            <div style="font-size: 2rem; font-weight: 800; color: var(--text-main); margin-top: 0.35rem;">
               ${avgWpm !== null ? `${avgWpm} <span style="font-size: 1rem; font-weight: 500; color: var(--text-muted);">WPM</span>` : '<span style="font-size: 1.35rem; color: var(--text-muted);">Unavailable</span>'}
             </div>
             <div style="font-size: 0.75rem; color: ${avgWpm !== null ? '#34d399' : 'var(--text-muted)'}; margin-top: 0.2rem;">
@@ -180,7 +180,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
                   <span class="badge badge-cyan">Attempt Timeline</span>
                   <span class="badge" style="background: rgba(255,255,255,0.06); color: var(--text-secondary);">${chronological.length} Attempt${chronological.length > 1 ? 's' : ''} Recorded</span>
                 </div>
-                <h3 style="font-size: 1.25rem; font-weight: 800; color: #fff; margin: 0;">
+                <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin: 0;">
                   Chronological Progression Curve (Attempt 1 → Latest Attempt)
                 </h3>
               </div>
@@ -223,7 +223,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
 
         <!-- Category Progress Radar / Bars -->
         <div class="glass-card" style="padding: 1.8rem; margin-bottom: 2rem;">
-          <h3 style="font-size: 1.15rem; font-weight: 700; color: #fff; margin-bottom: 1.25rem;">
+          <h3 style="font-size: 1.15rem; font-weight: 700; color: var(--text-main); margin-bottom: 1.25rem;">
             Category-Wise Progress & Domain Mastery
           </h3>
 
@@ -235,7 +235,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
                 <div>
                   <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.88rem; margin-bottom: 0.35rem;">
                     <div style="display: flex; align-items: center; gap: 0.6rem;">
-                      <strong style="color: #fff;">${cat}</strong>
+                      <strong style="color: var(--text-main);">${cat}</strong>
                       <span style="font-size: 0.75rem; color: var(--text-muted);">(${stat.count} sessions)</span>
                     </div>
                     <div style="font-weight: 700; color: ${score >= 80 ? '#34d399' : (score > 0 ? '#38bdf8' : 'var(--text-muted)')};">
@@ -255,7 +255,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
         <div class="glass-card" style="padding: 1.8rem; margin-bottom: 2rem;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
             <div>
-              <h3 style="font-size: 1.15rem; font-weight: 700; color: #fff;">Complete Interview History</h3>
+              <h3 style="font-size: 1.15rem; font-weight: 700; color: var(--text-main);">Complete Interview History</h3>
               <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.15rem;">Review past rubrics, replay audio recordings, or purge sessions</p>
             </div>
             
@@ -287,7 +287,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
                   ${interviews.map(inv => `
                     <tr style="border-bottom: 1px solid rgba(255,255,255,0.04); transition: background 0.15s;" onmouseover="this.style.background='rgba(255,255,255,0.02)'" onmouseout="this.style.background='transparent'">
                       <td style="padding: 0.9rem 0.5rem;">
-                        <strong style="color: #fff; display: block;">${inv.title}</strong>
+                        <strong style="color: var(--text-main); display: block;">${inv.title}</strong>
                         <span style="font-size: 0.72rem; color: var(--text-muted);">${new Date(inv.date).toLocaleDateString()} • Project: ${inv.projectName}</span>
                       </td>
                       <td style="padding: 0.9rem 0.5rem;">
