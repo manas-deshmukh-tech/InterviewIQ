@@ -13,6 +13,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
   const existing = document.getElementById('auth-modal-root');
   if (existing) existing.remove();
 
+  const triggerEl = document.activeElement;
   const root = document.createElement('div');
   root.id = 'auth-modal-root';
   root.className = 'modal-overlay';
@@ -38,16 +39,58 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
     }
   }
 
+  function getFocusableElements() {
+    return Array.from(
+      root.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter(el => el.style?.display !== 'none' && el.type !== 'hidden');
+  }
+
+  function handleKeydown(e) {
+    if (!root.isConnected) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusable = getFocusableElements();
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !root.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !root.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', handleKeydown);
+  }
+
   function closeModal() {
+    if (typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', handleKeydown);
+    }
     clearCooldownTimers();
     root.remove();
+    if (triggerEl && triggerEl.isConnected && typeof triggerEl.focus === 'function') {
+      triggerEl.focus();
+    }
   }
 
   function updateView() {
     clearCooldownTimers();
     root.innerHTML = `
-      <div class="modal-content glass-card" style="padding: 1.5rem 1.75rem; max-width: 480px; max-height: 90vh; overflow-y: auto; position: relative;">
-        <button id="close-auth-modal" style="position: absolute; right: 1.1rem; top: 1.1rem; background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.3rem; line-height: 1;">✕</button>
+      <div class="modal-content glass-card" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" style="padding: 1.5rem 1.75rem; max-width: 480px; max-height: 90vh; overflow-y: auto; position: relative;">
+        <button id="close-auth-modal" aria-label="Close authentication dialog" style="position: absolute; right: 1.1rem; top: 1.1rem; background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.3rem; line-height: 1;">✕</button>
 
         ${currentTab === 'otp' ? renderOtpStep() :
           currentTab === 'forgot' ? renderForgotPasswordStep() :
@@ -58,6 +101,12 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
     `;
 
     bindEvents();
+    const initialTarget =
+      root.querySelector('input:not([disabled]):not([type="hidden"])') ||
+      root.querySelector('#close-auth-modal');
+    if (initialTarget && typeof initialTarget.focus === 'function') {
+      initialTarget.focus();
+    }
   }
 
   function renderStandardForm() {
@@ -66,7 +115,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         <div style="display: inline-flex; width: 36px; height: 36px; background: linear-gradient(135deg, var(--primary), var(--secondary)); border-radius: 10px; align-items: center; justify-content: center; margin-bottom: 0.4rem; box-shadow: 0 0 15px rgba(99,102,241,0.35);">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5"><path d="M12 2a5 5 0 0 1 5 5v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5z"></path></svg>
         </div>
-        <h2 style="font-size: 1.35rem; font-weight: 700; color: var(--text-main); line-height: 1.2;">${currentTab === 'login' ? 'Sign In to InterviewIQ' : 'Create an Account'}</h2>
+        <h2 id="auth-modal-title" style="font-size: 1.35rem; font-weight: 700; color: var(--text-main); line-height: 1.2;">${currentTab === 'login' ? 'Sign In to InterviewIQ' : 'Create an Account'}</h2>
         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.2rem;">
           ${currentTab === 'login' ? 'Access your explainable interview analytics and progress logs' : 'Create your candidate account with verified evaluation consent'}
         </p>
@@ -154,7 +203,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         <div style="display: inline-flex; width: 40px; height: 40px; background: rgba(99,102,241,0.15); border: 1px solid var(--primary); border-radius: 12px; align-items: center; justify-content: center; margin-bottom: 0.5rem; color: var(--primary);">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
         </div>
-        <h2 style="font-size: 1.35rem; font-weight: 700; color: var(--text-main); line-height: 1.2;">Reset Your Password</h2>
+        <h2 id="auth-modal-title" style="font-size: 1.35rem; font-weight: 700; color: var(--text-main); line-height: 1.2;">Reset Your Password</h2>
         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">
           Enter your registered email address and we'll dispatch a 6-digit verification code.
         </p>
@@ -187,7 +236,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         <div style="display: inline-flex; width: 44px; height: 44px; background: rgba(6,182,212,0.15); border: 1px solid var(--secondary); border-radius: 12px; align-items: center; justify-content: center; margin-bottom: 0.5rem; color: var(--secondary);">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
         </div>
-        <h2 style="font-size: 1.35rem; font-weight: 700; color: var(--text-main); line-height: 1.2;">Verify Reset Code</h2>
+        <h2 id="auth-modal-title" style="font-size: 1.35rem; font-weight: 700; color: var(--text-main); line-height: 1.2;">Verify Reset Code</h2>
         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">
           A single-use verification code was dispatched to <strong style="color: var(--text-main);">${escapeHtml(resetEmail)}</strong>
         </p>
@@ -236,7 +285,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         <div style="display: inline-flex; width: 40px; height: 40px; background: rgba(52,211,153,0.15); border: 1px solid #34d399; border-radius: 12px; align-items: center; justify-content: center; margin-bottom: 0.5rem; color: #34d399;">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a5 5 0 0 1 5 5v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5z"></path></svg>
         </div>
-        <h2 style="font-size: 1.35rem; font-weight: 700; color: var(--text-main); line-height: 1.2;">Create New Password</h2>
+        <h2 id="auth-modal-title" style="font-size: 1.35rem; font-weight: 700; color: var(--text-main); line-height: 1.2;">Create New Password</h2>
         <p style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">
           Set a secure new password for <strong style="color: var(--text-main);">${escapeHtml(resetEmail)}</strong>
         </p>
@@ -294,7 +343,7 @@ export function renderAuthModal(defaultMode = 'login', onAuthSuccess) {
         <div style="display: inline-flex; width: 44px; height: 44px; background: rgba(6,182,212,0.15); border: 1px solid var(--secondary); border-radius: 12px; align-items: center; justify-content: center; margin-bottom: 0.75rem; color: var(--secondary);">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
         </div>
-        <h2 style="font-size: 1.5rem; font-weight: 700; color: var(--text-main);">Verify Your Email</h2>
+        <h2 id="auth-modal-title" style="font-size: 1.5rem; font-weight: 700; color: var(--text-main);">Verify Your Email</h2>
         <p style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 0.3rem;">
           A single-use verification code was dispatched to <strong style="color: var(--text-main);">${escapeHtml(pendingEmail)}</strong>
         </p>

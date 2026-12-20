@@ -78,6 +78,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
   const existing = document.getElementById('edit-profile-modal-root');
   if (existing) existing.remove();
 
+  const triggerEl = document.activeElement;
   const root = document.createElement('div');
   root.id = 'edit-profile-modal-root';
   root.className = 'modal-overlay';
@@ -121,13 +122,67 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
     }, 1000);
   }
 
+  function getFocusableElements() {
+    return Array.from(
+      root.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter(el => el.style?.display !== 'none' && el.type !== 'hidden');
+  }
+
+  function closeModal() {
+    if (typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', handleKeydown);
+    }
+    cleanupCooldown();
+    root.remove();
+    if (triggerEl && triggerEl.isConnected && typeof triggerEl.focus === 'function') {
+      triggerEl.focus();
+    }
+  }
+
+  function handleKeydown(e) {
+    if (!root.isConnected) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (pendingGenerateConfirm) {
+        pendingGenerateConfirm = false;
+        render();
+        const genBtn = root.querySelector('#btn-generate-avatar');
+        if (genBtn && typeof genBtn.focus === 'function') genBtn.focus();
+        return;
+      }
+      closeModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusable = getFocusableElements();
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !root.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !root.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', handleKeydown);
+  }
+
   function render() {
     root.innerHTML = `
-      <div class="modal-content glass-card" style="padding: 2.2rem; max-width: 600px; position: relative;">
+      <div class="modal-content glass-card" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" style="padding: 2.2rem; max-width: 600px; position: relative;">
         <!-- Header with Title & Top-Right Action Options -->
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border-subtle); gap: 1rem; flex-wrap: wrap;">
           <div>
-            <h2 style="font-size: 1.5rem; font-weight: 700; color: var(--text-main); margin: 0;">
+            <h2 id="profile-modal-title" style="font-size: 1.5rem; font-weight: 700; color: var(--text-main); margin: 0;">
               My Profile
             </h2>
             <p style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 0.2rem; margin-bottom: 0;">
@@ -145,7 +200,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a5 5 0 0 1 5 5v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5z"></path></svg>
               Manage Account
             </button>
-            <button type="button" id="close-profile-modal" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.4rem; padding: 0.2rem 0.4rem; line-height: 1; margin-left: 0.25rem;">✕</button>
+            <button type="button" id="close-profile-modal" aria-label="Close profile dialog" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.4rem; padding: 0.2rem 0.4rem; line-height: 1; margin-left: 0.25rem;">✕</button>
           </div>
         </div>
 
@@ -411,10 +466,7 @@ export function renderEditProfileModal(currentUser, onProfileUpdated, defaultTab
 
   function bindTabEvents() {
     const closeBtn = root.querySelector('#close-profile-modal');
-    const close = () => {
-      cleanupCooldown();
-      root.remove();
-    };
+    const close = () => closeModal();
     if (closeBtn) closeBtn.addEventListener('click', close);
     root.addEventListener('click', (e) => {
       if (e.target === root) close();
