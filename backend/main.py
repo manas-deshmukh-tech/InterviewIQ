@@ -1424,18 +1424,7 @@ def create_interview_session(
             for a in answers_list
         ]
 
-    try:
-        db.record_question_history(
-            user_id=user_id,
-            interview_id=inv_id,
-            questions=questions_list,
-            role=role,
-            category=category
-        )
-    except Exception as exc:
-        print(f"[QUESTION HISTORY WARNING] Could not record question history: {exc}")
-
-    # 2. Topic-Level Weakness Detection
+    # 1. Topic-Level Weakness Detection (pure computation, no DB writes)
     topic_eval = qb.evaluate_topic_breakdown(answers_list)
     topic_scores = {
         t_name: t_data["averageScore"]
@@ -1444,14 +1433,14 @@ def create_interview_session(
     weaknesses = topic_eval["weaknesses"]
     strengths = topic_eval["strengths"]
 
-    # 3. Actionable Personalized Learning Plan
+    # 2. Actionable Personalized Learning Plan
     learning_plan = qb.generate_learning_plan(
         role=role,
         weaknesses=weaknesses,
         level=level
     )
 
-    # 4. Chronological Attempt Progression (A1 -> Latest)
+    # 3. Chronological Attempt Progression (A1 -> Latest)
     past_attempts = db.get_candidate_attempts_for_role(user_id=user_id, role=role)
     next_attempt_num = len(past_attempts) + 1
 
@@ -1467,21 +1456,6 @@ def create_interview_session(
         attempts_history=past_attempts,
         current_attempt=current_attempt_obj
     )
-
-    # 5. Persist Attempt Record in interview_attempts table
-    try:
-        saved_attempt = db.save_interview_attempt(
-            user_id=user_id,
-            role=role,
-            interview_id=inv_id,
-            overall_score=overall_score,
-            topic_scores=topic_scores,
-            weaknesses=weaknesses,
-            recommendations=progression
-        )
-    except Exception as exc:
-        print(f"[ATTEMPT PERSISTENCE WARNING] Could not persist attempt record: {exc}")
-        saved_attempt = {"attemptNumber": next_attempt_num, "attemptLabel": f"A{next_attempt_num}"}
 
     # Enrich interview report with progression telemetry
     interview_data["attempt_number"] = next_attempt_num
@@ -1502,10 +1476,38 @@ def create_interview_session(
     interview_data["focusEvents"] = focus_events
     interview_data["focusSummary"] = db.summarize_focus_events(focus_events)
 
+    # 4. Persist PRIMARY interview record FIRST so history/attempts are never orphaned
     try:
         saved = db.save_interview(interview_data, enforced_user_id=user_id)
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+    # 5. Record secondary Question History for Deduplication (only after primary save succeeds)
+    try:
+        db.record_question_history(
+            user_id=user_id,
+            interview_id=inv_id,
+            questions=questions_list,
+            role=role,
+            category=category
+        )
+    except Exception as exc:
+        print(f"[QUESTION HISTORY WARNING] Could not record question history: {exc}")
+
+    # 6. Persist secondary Attempt Record in interview_attempts table
+    try:
+        db.save_interview_attempt(
+            user_id=user_id,
+            role=role,
+            interview_id=inv_id,
+            overall_score=overall_score,
+            topic_scores=topic_scores,
+            weaknesses=weaknesses,
+            recommendations=progression
+        )
+    except Exception as exc:
+        print(f"[ATTEMPT PERSISTENCE WARNING] Could not persist attempt record: {exc}")
+
     return {
         "success": True,
         "interview": saved,
