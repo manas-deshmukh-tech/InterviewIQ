@@ -1,4 +1,17 @@
-import { API_BASE, getAuthHeaders } from './auth.js';
+import { API_BASE, authState, getAuthHeaders } from './auth.js';
+import {
+  PREPARATION_CACHE_TTL_MS,
+  clearPreparationCache,
+  clearPreparationSummaryCache,
+  deleteInFlightPreparation,
+  getCachedPreparationEntry,
+  getInFlightPreparation,
+  getPreparationCacheGeneration,
+  setCachedPreparationEntry,
+  setInFlightPreparation,
+} from './preparationCache.js';
+
+export { clearPreparationCache };
 
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -50,34 +63,106 @@ export function filterPreparationCategories(categories = [], filters = {}) {
   return { categories: filtered, totalVisibleTopics };
 }
 
-export async function fetchPreparationRoadmap({ apiBase = API_BASE, fetchImpl = globalThis.fetch } = {}) {
-  const res = await fetchImpl(`${apiBase}/preparation`, {
-    method: 'GET',
-    headers: getAuthHeaders(),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data?.preparation) {
-    throw new Error(data?.detail || `Failed to load preparation roadmap (HTTP ${res.status}).`);
-  }
-  return data.preparation;
+function resolvePreparationUserId(userId = null) {
+  if (userId) return String(userId);
+  const current = authState?.getCurrentUser?.();
+  return current?.id ? String(current.id) : null;
 }
 
-export async function fetchPreparationSummary({ apiBase = API_BASE, fetchImpl = globalThis.fetch } = {}) {
-  const res = await fetchImpl(`${apiBase}/preparation/summary`, {
-    method: 'GET',
-    headers: getAuthHeaders(),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data?.summary) {
-    throw new Error(data?.detail || `Failed to load preparation summary (HTTP ${res.status}).`);
+export async function fetchPreparationRoadmap({
+  apiBase = API_BASE,
+  fetchImpl = globalThis.fetch,
+  userId = null,
+  forceRefresh = false,
+  ttlMs = PREPARATION_CACHE_TTL_MS,
+} = {}) {
+  const effectiveUserId = resolvePreparationUserId(userId);
+  const cacheKey = effectiveUserId ? `${effectiveUserId}::${apiBase}` : null;
+  const inFlightKey = `${effectiveUserId || '__anon__'}::${apiBase}`;
+
+  if (!forceRefresh && cacheKey) {
+    const cached = getCachedPreparationEntry('roadmap', cacheKey, ttlMs);
+    if (cached) return cached;
   }
-  return data.summary;
+
+  if (!forceRefresh) {
+    const existing = getInFlightPreparation('roadmap', inFlightKey);
+    if (existing) return existing;
+  }
+
+  const startGen = getPreparationCacheGeneration();
+  const requestPromise = (async () => {
+    const res = await fetchImpl(`${apiBase}/preparation`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.preparation) {
+      throw new Error(data?.detail || `Failed to load preparation roadmap (HTTP ${res.status}).`);
+    }
+    if (cacheKey) {
+      setCachedPreparationEntry('roadmap', cacheKey, data.preparation, startGen);
+    }
+    return data.preparation;
+  })();
+
+  setInFlightPreparation('roadmap', inFlightKey, requestPromise);
+  try {
+    return await requestPromise;
+  } finally {
+    deleteInFlightPreparation('roadmap', inFlightKey, requestPromise);
+  }
+}
+
+export async function fetchPreparationSummary({
+  apiBase = API_BASE,
+  fetchImpl = globalThis.fetch,
+  userId = null,
+  forceRefresh = false,
+  ttlMs = PREPARATION_CACHE_TTL_MS,
+} = {}) {
+  const effectiveUserId = resolvePreparationUserId(userId);
+  const cacheKey = effectiveUserId ? `${effectiveUserId}::${apiBase}` : null;
+  const inFlightKey = `${effectiveUserId || '__anon__'}::${apiBase}`;
+
+  if (!forceRefresh && cacheKey) {
+    const cached = getCachedPreparationEntry('summary', cacheKey, ttlMs);
+    if (cached) return cached;
+  }
+
+  if (!forceRefresh) {
+    const existing = getInFlightPreparation('summary', inFlightKey);
+    if (existing) return existing;
+  }
+
+  const startGen = getPreparationCacheGeneration();
+  const requestPromise = (async () => {
+    const res = await fetchImpl(`${apiBase}/preparation/summary`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.summary) {
+      throw new Error(data?.detail || `Failed to load preparation summary (HTTP ${res.status}).`);
+    }
+    if (cacheKey) {
+      setCachedPreparationEntry('summary', cacheKey, data.summary, startGen);
+    }
+    return data.summary;
+  })();
+
+  setInFlightPreparation('summary', inFlightKey, requestPromise);
+  try {
+    return await requestPromise;
+  } finally {
+    deleteInFlightPreparation('summary', inFlightKey, requestPromise);
+  }
 }
 
 export async function updatePreparationTopicStatus(
   topicId,
   status,
-  { apiBase = API_BASE, fetchImpl = globalThis.fetch } = {}
+  { apiBase = API_BASE, fetchImpl = globalThis.fetch, userId = null } = {}
 ) {
   const res = await fetchImpl(`${apiBase}/preparation/topics/${encodeURIComponent(topicId)}`, {
     method: 'PUT',
@@ -90,6 +175,16 @@ export async function updatePreparationTopicStatus(
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.preparation) {
     throw new Error(data?.detail || `Could not save topic status (HTTP ${res.status}).`);
+  }
+  const effectiveUserId = resolvePreparationUserId(userId);
+  clearPreparationSummaryCache(effectiveUserId);
+  if (effectiveUserId) {
+    setCachedPreparationEntry(
+      'roadmap',
+      `${effectiveUserId}::${apiBase}`,
+      data.preparation,
+      getPreparationCacheGeneration()
+    );
   }
   return data.preparation;
 }
@@ -526,7 +621,11 @@ export function renderMyPreparation(
     renderFull();
 
     try {
-      const updated = await updatePreparationTopicStatus(topicId, nextStatus, { apiBase, fetchImpl });
+      const updated = await updatePreparationTopicStatus(topicId, nextStatus, {
+        apiBase,
+        fetchImpl,
+        userId: currentUser?.id,
+      });
       if (seq === mutationSeq || !preparation) {
         preparation = updated;
       }
@@ -596,7 +695,7 @@ export function renderMyPreparation(
   function bindEvents() {
     const retryBtn = container.querySelector('#prep-retry-btn');
     if (retryBtn) {
-      retryBtn.addEventListener('click', () => loadData());
+      retryBtn.addEventListener('click', () => loadData(true));
     }
 
     const editBtns = container.querySelectorAll('#prep-edit-profile-btn, #prep-set-track-btn, #prep-set-level-btn');
@@ -667,13 +766,18 @@ export function renderMyPreparation(
     bindCategoryRegionEvents();
   }
 
-  async function loadData() {
+  async function loadData(forceRefresh = false) {
     isLoading = true;
     loadError = null;
     renderFull();
 
     try {
-      preparation = await fetchPreparationRoadmap({ apiBase, fetchImpl });
+      preparation = await fetchPreparationRoadmap({
+        apiBase,
+        fetchImpl,
+        userId: currentUser?.id,
+        forceRefresh,
+      });
       isLoading = false;
       renderFull();
     } catch (err) {

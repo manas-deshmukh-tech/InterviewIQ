@@ -991,7 +991,7 @@ export function renderStudentDashboard(container, {
           apiBase: API_BASE,
           localInterviews: interviewStore.getUserInterviews(user.id)
         }),
-        fetchPreparationSummary({ apiBase: API_BASE }).catch(() => null)
+        fetchPreparationSummary({ apiBase: API_BASE, userId: user.id }).catch(() => null)
       ]);
 
       // Prevent stale render if user navigated away or switched accounts mid-request

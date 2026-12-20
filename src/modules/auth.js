@@ -1,4 +1,5 @@
 import { clearDashboardAnalyticsCache } from './dashboardData.js';
+import { clearPreparationCache } from './preparationCache.js';
 
 export async function sha256(message) {
   const msgBuffer = new TextEncoder().encode(message);
@@ -307,6 +308,7 @@ export const authState = {
         localStorage.setItem(STORAGE_AUTH_TOKEN, json.access_token);
       }
       clearDashboardAnalyticsCache();
+      clearPreparationCache();
       this.setCurrentUser(json.user);
       return json.user;
     } else {
@@ -397,6 +399,7 @@ export const authState = {
             localStorage.setItem(STORAGE_AUTH_TOKEN, json.access_token);
           }
           clearDashboardAnalyticsCache();
+          clearPreparationCache();
           this.setCurrentUser(json.user);
           return json.user;
         }
@@ -435,6 +438,7 @@ export const authState = {
 
   logout() {
     clearDashboardAnalyticsCache();
+    clearPreparationCache();
     localStorage.removeItem(STORAGE_AUTH_TOKEN);
     this.setCurrentUser(null);
   },
@@ -497,6 +501,7 @@ export const authState = {
     if (current && current.id === userId) {
       this.setCurrentUser(mergedUser);
     }
+    clearPreparationCache(userId);
     return mergedUser;
   },
 
@@ -719,6 +724,7 @@ export const interviewStore = {
     interviews.unshift(newEntry);
     localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(interviews));
     clearDashboardAnalyticsCache(newEntry.userId);
+    clearPreparationCache(newEntry.userId);
 
     // Authoritative persist to backend
     try {
@@ -741,6 +747,7 @@ export const interviewStore = {
             all[idx] = { ...newEntry, ...json.interview, syncPending: false, syncError: null };
             localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(all));
             clearDashboardAnalyticsCache(newEntry.userId);
+            clearPreparationCache(newEntry.userId);
           }
         }
       })
@@ -772,6 +779,7 @@ export const interviewStore = {
     );
     localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(marked));
     clearDashboardAnalyticsCache();
+    clearPreparationCache();
 
     try {
       fetch(`${API_BASE}/interviews/${encodeURIComponent(interviewId)}`, {
@@ -783,6 +791,7 @@ export const interviewStore = {
           const all = this.getAll().filter(i => i.id !== interviewId);
           localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(all));
           clearDashboardAnalyticsCache();
+          clearPreparationCache();
         }
       })
       .catch(err => {
