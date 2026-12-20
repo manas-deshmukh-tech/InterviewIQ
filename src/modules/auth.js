@@ -97,7 +97,7 @@ export async function syncWithPythonBackend() {
 
         if (iRes && iRes.ok) {
           const iJson = await iRes.json();
-          if (iJson.success && iJson.interviews?.length) {
+          if (iJson.success && Array.isArray(iJson.interviews)) {
             localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(iJson.interviews));
           }
         }
@@ -661,10 +661,18 @@ export const interviewStore = {
             };
           });
 
-          // Preserve local records that might not yet be synced
-          // Preserve local records that might not yet be synced and exclude demo entries
-          const remainingLocal = currentAll.filter(i => !backendIds.has(i.id) && (!userId || i.userId !== userId) && !i.isDemo);
-          const merged = [...normalizedBackend, ...remainingLocal];
+          // Preserve unsynced local records (including active user's pending saves/deletes)
+          // and exclude demo entries
+          const deletePendingIds = new Set(
+            currentAll.filter(i => i && i.deletePending).map(i => i.id)
+          );
+          const filteredBackend = normalizedBackend.filter(i => !deletePendingIds.has(i.id));
+          const remainingLocal = currentAll.filter(i =>
+            !i.isDemo &&
+            !backendIds.has(i.id) &&
+            (i.syncPending === true || i.deletePending === true || !userId || i.userId !== userId)
+          );
+          const merged = [...filteredBackend, ...remainingLocal];
           localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(merged));
           return this.getUserInterviews(userId);
         }
@@ -678,7 +686,7 @@ export const interviewStore = {
   async getInterviewById(interviewId) {
     if (!interviewId) return null;
     const all = this.getAll();
-    const found = all.find(i => String(i.id) === String(interviewId));
+    const found = all.find(i => String(i.id) === String(interviewId) && !i.deletePending);
     if (found) return found;
     try {
       const headers = getAuthHeaders();
@@ -688,8 +696,12 @@ export const interviewStore = {
         if (json.success && json.interview) {
           return json.interview;
         }
+      } else if (res.status !== 404) {
+        console.warn(`Failed to fetch interview ${interviewId}: HTTP ${res.status}`);
       }
-    } catch (e) {}
+    } catch (e) {
+      console.warn(`Network error fetching interview ${interviewId}:`, e?.message);
+    }
     return null;
   },
 
@@ -698,7 +710,9 @@ export const interviewStore = {
     const newEntry = {
       id: 'inv_' + Date.now(),
       date: new Date().toISOString(),
-      ...interviewData
+      ...interviewData,
+      syncPending: true,
+      syncError: null
     };
 
     // Save to local storage for immediate UI rendering
@@ -706,26 +720,39 @@ export const interviewStore = {
     localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(interviews));
     clearDashboardAnalyticsCache(newEntry.userId);
 
-    // Authoritative persist to MySQL backend
+    // Authoritative persist to backend
     try {
       const savePromise = fetch(`${API_BASE}/interviews`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify(newEntry)
       })
-      .then(res => res.json())
+      .then(async res => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        return res.json();
+      })
       .then(json => {
-        if (json.success && json.interview) {
+        if (json && json.success && json.interview) {
           const all = this.getAll();
           const idx = all.findIndex(i => i.id === newEntry.id);
           if (idx !== -1) {
-            all[idx] = { ...newEntry, ...json.interview };
+            all[idx] = { ...newEntry, ...json.interview, syncPending: false, syncError: null };
             localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(all));
             clearDashboardAnalyticsCache(newEntry.userId);
           }
         }
       })
-      .catch(err => console.info('MySQL async save deferred:', err.message))
+      .catch(err => {
+        console.info('Backend async save deferred:', err.message);
+        const all = this.getAll();
+        const idx = all.findIndex(i => i.id === newEntry.id);
+        if (idx !== -1) {
+          all[idx] = { ...all[idx], syncPending: true, syncError: err.message };
+          localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(all));
+        }
+      })
       .finally(() => {
         pendingSavePromises.delete(savePromise);
       });
@@ -738,18 +765,31 @@ export const interviewStore = {
   },
 
   deleteInterview(interviewId) {
+    // Mark deletePending locally immediately so UI/sync respect intent
+    const current = this.getAll();
+    const marked = current.map(i =>
+      i.id === interviewId ? { ...i, deletePending: true } : i
+    );
+    localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(marked));
+    clearDashboardAnalyticsCache();
+
     try {
-      fetch(`${API_BASE}/interviews/${interviewId}`, {
+      fetch(`${API_BASE}/interviews/${encodeURIComponent(interviewId)}`, {
         method: 'DELETE',
         headers: getAuthHeaders()
-      }).catch(() => {});
+      })
+      .then(res => {
+        if (res.ok || res.status === 404) {
+          const all = this.getAll().filter(i => i.id !== interviewId);
+          localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(all));
+          clearDashboardAnalyticsCache();
+        }
+      })
+      .catch(err => {
+        console.info('Backend async delete deferred:', err?.message);
+      });
     } catch (e) {
       // silent
     }
-
-    let interviews = this.getAll();
-    interviews = interviews.filter(i => i.id !== interviewId);
-    localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(interviews));
-    clearDashboardAnalyticsCache();
   }
 };
