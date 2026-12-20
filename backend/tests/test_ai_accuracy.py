@@ -23,10 +23,21 @@ def analyzer():
     return NLPInterviewAnalyzer()
 
 
+@pytest.fixture
+def demo_headers(client):
+    res = client.post("/api/demo/sessions", json={})
+    assert res.status_code == 201
+    data = res.json()
+    return {
+        "X-Demo-Session-Id": data["demoSessionId"],
+        "X-Demo-Session-Token": data["demoToken"],
+    }
+
+
 # ---------------------------------------------------------
 # 1. Zero Score for Empty or Silent Answers
 # ---------------------------------------------------------
-def test_empty_or_whitespace_answer_scored_zero(client, analyzer):
+def test_empty_or_whitespace_answer_scored_zero(client, analyzer, demo_headers):
     # Direct Analyzer Unit Test
     res_empty = analyzer.analyze_answer("Explain database indexing.", "")
     assert res_empty["overallScore"] == 0
@@ -37,7 +48,7 @@ def test_empty_or_whitespace_answer_scored_zero(client, analyzer):
     assert res_spaces["overallScore"] == 0
 
     # API Endpoint Integration Test
-    api_res = client.post("/api/evaluate", json={
+    api_res = client.post("/api/evaluate", headers=demo_headers, json={
         "question": "Explain database indexing.",
         "answer": "",
         "idealAnswer": "B-Tree indexes speed up lookups from O(N) to O(log N).",
@@ -52,7 +63,7 @@ def test_empty_or_whitespace_answer_scored_zero(client, analyzer):
 # ---------------------------------------------------------
 # 2. Strict Off-Topic Detection & Score Cap
 # ---------------------------------------------------------
-def test_strictly_off_topic_answer_scored_low(client, analyzer):
+def test_strictly_off_topic_answer_scored_low(client, analyzer, demo_headers):
     off_topic_answer = "I really love playing cricket and eating cheese pizza with my friends on sunny weekends."
     tech_question = "Explain the difference between TCP and UDP protocols in computer networking."
 
@@ -68,7 +79,7 @@ def test_strictly_off_topic_answer_scored_low(client, analyzer):
     assert "Off-Topic" in res["rubric"]["correctness"]["evaluation"]
 
     # API Endpoint Integration Test
-    api_res = client.post("/api/evaluate", json={
+    api_res = client.post("/api/evaluate", headers=demo_headers, json={
         "question": tech_question,
         "answer": off_topic_answer,
         "idealAnswer": "TCP is connection-oriented and reliable; UDP is connectionless.",
