@@ -1425,7 +1425,9 @@ body.interview-no-scroll,
 html.interview-no-scroll {
   overflow: hidden !important;
   height: 100vh !important;
+  height: 100dvh !important;
   max-height: 100vh !important;
+  max-height: 100dvh !important;
   margin: 0 !important;
   padding: 0 !important;
 }
@@ -1456,6 +1458,54 @@ body.interview-no-scroll .demo-interview-viewport {
   display: flex !important;
   flex-direction: column !important;
   overflow: hidden !important;
+}
+
+/* Allow vertical scrolling on mobile, narrow screens, and short viewports (e.g. virtual keyboard open) */
+@media (max-width: 900px), (max-height: 760px) {
+  html.interview-no-scroll {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    height: auto !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    max-height: none !important;
+  }
+
+  body.interview-no-scroll {
+    overflow-y: visible !important;
+    overflow-x: hidden !important;
+    height: auto !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    max-height: none !important;
+  }
+
+  body.interview-no-scroll .navbar {
+    padding: 0.5rem 1rem !important;
+  }
+
+  body.interview-no-scroll #app.container {
+    padding: 0.5rem 0.75rem max(1.5rem, env(safe-area-inset-bottom)) !important;
+    overflow-y: visible !important;
+    overflow-x: hidden !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  body.interview-no-scroll .demo-interview-viewport {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow-y: visible !important;
+    overflow-x: hidden !important;
+    justify-content: flex-start !important;
+    padding-bottom: 0 !important;
+  }
+
+  body.interview-no-scroll .active-actions-bar,
+  body.interview-no-scroll #active-manual-input,
+  body.interview-no-scroll #demo-manual-input {
+    flex-shrink: 0 !important;
+  }
 }
 
 /* ==========================================================
