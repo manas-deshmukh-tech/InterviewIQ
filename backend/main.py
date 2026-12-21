@@ -127,6 +127,9 @@ class EvaluationRequest(BaseModel):
     candidateRole: Optional[str] = "Software Engineer"
     questionCategory: Optional[str] = "Technical"
     experienceLevel: Optional[str] = "Mid Level"
+    isFollowUp: Optional[bool] = False
+    parentQuestion: Optional[str] = None
+    parentAnswer: Optional[str] = None
 
 
 class GenerateQuestionsRequest(BaseModel):
@@ -144,6 +147,8 @@ class PrepareQuestionsRequest(BaseModel):
     customRoleTitle: Optional[str] = ""
     resumeSkills: Optional[List[str]] = Field(default_factory=list)
     resumeProjects: Optional[List[str]] = Field(default_factory=list)
+    resumeQuestions: Optional[List[Dict[str, Any]]] = Field(default_factory=list)
+    questionSource: Optional[str] = "builtin"
     category: Optional[str] = None
 
 
@@ -1339,6 +1344,7 @@ def prepare_interview_questions(
     """
     user_id = current_user["id"]
     history_ids = db.get_user_question_history_ids(user_id=user_id, role=req.role)
+    history_hashes = db.get_user_question_history_hashes(user_id=user_id, role=req.role)
 
     selected = qb.select_calibrated_questions(
         role=req.role,
@@ -1347,7 +1353,10 @@ def prepare_interview_questions(
         user_history_ids=history_ids,
         custom_role_title=req.customRoleTitle or "",
         resume_skills=req.resumeSkills or [],
-        resume_projects=req.resumeProjects or []
+        resume_projects=req.resumeProjects or [],
+        user_history_hashes=history_hashes,
+        resume_questions=req.resumeQuestions or [],
+        question_source=req.questionSource or "builtin",
     )
 
     # Determine candidate's sequential attempt number for this role
@@ -1417,9 +1426,12 @@ def create_interview_session(
         questions_list = [
             {
                 "id": a.get("questionId") or a.get("id"),
+                "questionId": a.get("questionId") or a.get("id"),
                 "question": a.get("question") or a.get("questionText"),
-                "topic": a.get("topic") or a.get("category"),
-                "category": category
+                "topic": a.get("topic") or a.get("category") or category,
+                "category": a.get("category") or category,
+                "level": a.get("level") or level,
+                "idealKeywords": a.get("idealKeywords") or [],
             }
             for a in answers_list
         ]
@@ -2005,9 +2017,9 @@ def evaluate_interview_answer(
         _require_verified_demo_session(x_demo_session_id, x_demo_session_token, caller_user=None)
     answer_text = (req.answer or "").strip()
     if not answer_text:
-        return {"success": True, "data": analyzer._empty_result()}
+        return {"success": True, "data": analyzer._empty_result(is_follow_up=bool(req.isFollowUp))}
 
-    # 1. Try OpenAI Evaluation Layer if configured
+    # 1. Try OpenAI / Ollama Evaluation Layer if configured
     try:
         ai_eval = ai_service.evaluate_answer_with_ai(
             question=req.question,
@@ -2017,7 +2029,10 @@ def evaluate_interview_answer(
             candidate_role=req.candidateRole,
             question_category=req.questionCategory,
             experience_level=req.experienceLevel,
-            delivery_telemetry=req.deliveryTelemetry
+            delivery_telemetry=req.deliveryTelemetry,
+            is_follow_up=bool(req.isFollowUp),
+            parent_question=req.parentQuestion,
+            parent_answer=req.parentAnswer,
         )
         if ai_eval:
             return {"success": True, "data": ai_eval}
@@ -2034,7 +2049,10 @@ def evaluate_interview_answer(
             candidate_role=req.candidateRole,
             question_category=req.questionCategory,
             experience_level=req.experienceLevel,
-            delivery_telemetry=req.deliveryTelemetry
+            delivery_telemetry=req.deliveryTelemetry,
+            is_follow_up=bool(req.isFollowUp),
+            parent_question=req.parentQuestion,
+            parent_answer=req.parentAnswer,
         )
         return {"success": True, "data": result}
     except Exception as e:
@@ -2058,40 +2076,14 @@ def generate_questions_endpoint(
         count=req.count
     )
     if not questions:
-        # High quality calibrated fallback question generation
-        questions = [
-            {
-                "id": f"q_gen_{i+1}",
-                "question": q["q"],
-                "category": req.category or "Technical",
-                "level": req.level,
-                "idealKeywords": q["kw"],
-                "followUp": q["fu"],
-                "rubric": {
-                    "correctness": "Direct architectural relevance to production implementation.",
-                    "depth": "Explanation of internal runtime mechanisms, scaling, and concurrency.",
-                    "clarity": "Structured communication with concise technical phrasing.",
-                    "examples": "Reference to real projects, quantitative metrics, or production incidents."
-                }
-            }
-            for i, q in enumerate([
-                {
-                    "q": f"In your experience as a {req.role}, how do you design scalable services to handle high concurrency and state management?",
-                    "kw": ["concurrency", "async", "cache", "throughput", "latency", "redis", "database"],
-                    "fu": "What specific bottleneck did you run into when scaling that architecture, and how did you resolve it?"
-                },
-                {
-                    "q": f"Can you walk through a production failure or bug you debugged in {req.role} environments, including your diagnostic methodology?",
-                    "kw": ["debugging", "logs", "metrics", "root cause", "tracing", "monitoring", "fix"],
-                    "fu": "What automated tests or observability safeguards did you implement afterward to prevent regression?"
-                },
-                {
-                    "q": f"Explain the key architectural trade-offs between monolithic and microservice architectures for {req.role} projects.",
-                    "kw": ["trade-offs", "microservices", "monolith", "deployment", "network overhead", "boundaries"],
-                    "fu": "At what team size or traffic threshold would you recommend transitioning between them?"
-                }
-            ][:req.count])
-        ]
+        # Calibrated offline question generation grounded in uploaded resume text when present
+        questions = qb.generate_resume_offline_questions(
+            role=req.role,
+            level=req.level,
+            category=req.category,
+            resume_text=req.resumeText or "",
+            count=req.count,
+        )
     return {"success": True, "questions": questions}
 
 

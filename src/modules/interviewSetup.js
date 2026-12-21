@@ -6,6 +6,47 @@ import { generateInterviewSessionId, requestInterviewFullscreen } from './focusM
 
 const SETUP_STATE_STORAGE_KEY = 'interviewiq_setup_state_v1';
 
+export function getResumeAnchorLimit(targetCount = 5) {
+  const goal = Math.max(1, Number(targetCount) || 5);
+  return goal >= 5 ? Math.min(3, goal) : Math.min(2, goal);
+}
+
+export function mergeLaunchQuestions({
+  targetCount = 5,
+  questionSource = 'builtin',
+  anchorQuestions = [],
+  preparedQuestions = [],
+  fallbackQuestions = []
+} = {}) {
+  const goal = Math.max(1, Number(targetCount) || 5);
+  const useAnchors = (questionSource === 'resume' || questionSource === 'custom')
+    && Array.isArray(anchorQuestions)
+    && anchorQuestions.length > 0;
+  const maxAnchors = questionSource === 'resume' ? getResumeAnchorLimit(goal) : goal;
+  const anchors = useAnchors ? anchorQuestions.slice(0, maxAnchors) : [];
+
+  const merged = [];
+  const seenIds = new Set();
+  const seenTexts = new Set();
+
+  const tryPush = (q) => {
+    if (!q || !q.question || merged.length >= goal) return;
+    const textKey = normalizeQuestionText(q.question);
+    const idKey = q.id || q.questionId || null;
+    if (idKey && seenIds.has(idKey)) return;
+    if (textKey && seenTexts.has(textKey)) return;
+    if (idKey) seenIds.add(idKey);
+    if (textKey) seenTexts.add(textKey);
+    merged.push(q);
+  };
+
+  for (const aq of anchors) tryPush(aq);
+  for (const pq of (Array.isArray(preparedQuestions) ? preparedQuestions : [])) tryPush(pq);
+  for (const fq of (Array.isArray(fallbackQuestions) ? fallbackQuestions : [])) tryPush(fq);
+
+  return merged.slice(0, goal);
+}
+
 export function resolveSetupQuestions({
   roleCategoryKey,
   customRoleTitle = '',
@@ -20,7 +61,7 @@ export function resolveSetupQuestions({
 
   let seedQuestions = [];
   if (questionSource === 'resume' && Array.isArray(resumeQuestions) && resumeQuestions.length > 0) {
-    seedQuestions = resumeQuestions;
+    seedQuestions = resumeQuestions.slice(0, getResumeAnchorLimit(targetCount));
   } else if (questionSource === 'custom' && Array.isArray(customQuestions) && customQuestions.length > 0) {
     seedQuestions = customQuestions;
   } else {
@@ -1243,9 +1284,12 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
         // Request fullscreen while user-click activation is active; gracefully continues if unsupported/denied
         await requestInterviewFullscreen(document.documentElement);
 
-        let questions = [];
+        let preparedQuestions = [];
         let attemptNumber = 1;
         let attemptLabel = 'Attempt 1';
+        const resumeAnchorQuestions = questionSource === 'resume'
+          ? (parsedResumeData?.generatedQuestions || []).slice(0, getResumeAnchorLimit(targetCount))
+          : (questionSource === 'custom' ? customQuestionList : []);
 
         // 1. Try requesting intelligent deduplicated question set from FastAPI backend
         try {
@@ -1259,13 +1303,15 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               customRoleTitle: customRoleTitle.trim(),
               resumeSkills: parsedResumeData ? (parsedResumeData.skills || []) : [],
               resumeProjects: parsedResumeData ? (parsedResumeData.projects || []) : [],
+              resumeQuestions: resumeAnchorQuestions,
+              questionSource,
               category: selectedRole.categoryKey
             })
           });
           if (res.ok) {
             const json = await res.json();
             if (json.success && json.questions?.length) {
-              questions = json.questions;
+              preparedQuestions = json.questions;
               attemptNumber = json.attemptNumber || 1;
               attemptLabel = `Attempt ${attemptNumber}`;
             }
@@ -1274,22 +1320,14 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
           console.info('Backend question preparation unavailable; engaging calibrated offline question bank:', e?.message);
         }
 
-        // 2. Client fallback / padding if backend was unreachable or returned fewer than targetCount
-        if (!questions || questions.length === 0) {
-          questions = previewQuestions;
-        } else if (questions.length < targetCount) {
-          const seenIds = new Set(questions.map(q => q?.id).filter(Boolean));
-          const seenTexts = new Set(questions.map(q => normalizeQuestionText(q?.question)).filter(Boolean));
-          for (const fallbackQ of previewQuestions) {
-            if (questions.length >= targetCount) break;
-            const textKey = normalizeQuestionText(fallbackQ?.question);
-            if ((!fallbackQ?.id || !seenIds.has(fallbackQ.id)) && (!textKey || !seenTexts.has(textKey))) {
-              if (fallbackQ?.id) seenIds.add(fallbackQ.id);
-              if (textKey) seenTexts.add(textKey);
-              questions.push(fallbackQ);
-            }
-          }
-        }
+        // 2. Preserve 1-3 resume anchors and fill remaining slots cleanly without overwriting resume questions
+        const questions = mergeLaunchQuestions({
+          targetCount,
+          questionSource,
+          anchorQuestions: resumeAnchorQuestions,
+          preparedQuestions,
+          fallbackQuestions: previewQuestions
+        });
 
         clearSetupState();
 
@@ -1305,6 +1343,9 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
           timerMinutes,
           saveRecording,
           projectName: assignedProject,
+          questionSource,
+          resumeSkills: parsedResumeData ? (parsedResumeData.skills || []) : [],
+          resumeProjects: parsedResumeData ? (parsedResumeData.projects || []) : [],
           questions,
           parentAttemptId: parentAttemptId || null,
           parent_attempt_id: parentAttemptId || null,

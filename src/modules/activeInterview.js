@@ -32,6 +32,57 @@ const DEFAULT_INTERVIEWER = {
 };
 
 /**
+ * Builds an evidence-backed session summary strictly from observed rubric scores,
+ * answered prompts, and recorded delivery telemetry without fabricating metrics.
+ */
+export function buildSessionFeedbackSummary(answers = [], meta = {}) {
+  const list = Array.isArray(answers) ? answers : [];
+  if (list.length === 0) {
+    return 'Session completed with no recorded question responses.';
+  }
+
+  const attempted = list.filter((a) => {
+    const txt = String(a?.answerText || '').trim();
+    return txt.length > 0 && !txt.includes('Unattempted');
+  });
+  const unattemptedCount = list.length - attempted.length;
+  const interviewerName = meta.interviewerName || 'AI Interviewer';
+
+  if (attempted.length === 0) {
+    return `${list.length} question${list.length > 1 ? 's were' : ' was'} presented under ${interviewerName}, with 0 attempted responses recorded.`;
+  }
+
+  const pillarTotals = {
+    'Technical Correctness': Number(meta.avgCorrectness) || 0,
+    'Engineering Depth': Number(meta.avgDepth) || 0,
+    'Articulation & Clarity': Number(meta.avgClarity) || 0,
+    'Examples & Evidence': Number(meta.avgExamples) || 0
+  };
+  const ranked = Object.entries(pillarTotals).sort((a, b) => b[1] - a[1]);
+  const strongest = ranked[0];
+  const focusArea = ranked[ranked.length - 1];
+
+  const topics = [...new Set(attempted.map((a) => a?.topic || a?.category).filter(Boolean))];
+  const topicText = topics.length > 0 ? ` across ${topics.slice(0, 3).join(', ')}` : '';
+  const scorePct = typeof meta.overallScore === 'number' ? `${meta.overallScore}% overall` : 'evaluation complete';
+
+  const parts = [
+    `Evaluated ${attempted.length}/${list.length} answered prompt${list.length > 1 ? 's' : ''}${topicText} (${scorePct}).`,
+    `Strongest pillar: ${strongest[0]} (${Math.round(strongest[1])}%).`,
+    `Primary growth area: ${focusArea[0]} (${Math.round(focusArea[1])}%).`
+  ];
+
+  if (unattemptedCount > 0) {
+    parts.push(`${unattemptedCount} prompt${unattemptedCount > 1 ? 's were' : ' was'} left unattempted.`);
+  }
+  if (typeof meta.avgPace === 'number' && meta.avgPace > 0) {
+    parts.push(`Measured speaking pace: ${meta.avgPace} WPM (${Number(meta.totalFillers) || 0} filler markers).`);
+  }
+
+  return parts.join(' ');
+}
+
+/**
  * Human Avatar Controller
  * Manages speech synthesis, reactive equalizer sound waves, and visual status indicators
  */
@@ -261,6 +312,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
   };
 
   let activeFollowUpText = recovery?.activeFollowUpText || null;
+  let activeParentAnswer = recovery?.activeParentAnswer || null;
   let latestMicVolume = null;
   let micVolumeSum = 0;
   let micVolumeCount = 0;
@@ -282,6 +334,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       roundAnswers,
       isAskingFollowUp,
       activeFollowUpText,
+      activeParentAnswer,
       remainingSeconds,
       liveTranscript,
       liveRawTranscript,
@@ -754,16 +807,28 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     };
 
     const currentQ = setupConfig.questions[currentQIndex];
+    const activeQuestionText = getCurrentQuestionText();
     const evaluation = await evaluateAnswerAsync({
       questionObj: currentQ,
       answerText: telemetry.transcript,
-      deliveryTelemetry: telemetry
+      deliveryTelemetry: telemetry,
+      experienceLevel: setupConfig.level || currentQ?.level || 'Mid Level',
+      effectiveQuestionText: activeQuestionText,
+      isFollowUp: isAskingFollowUp,
+      parentQuestion: isAskingFollowUp ? (currentQ?.question || null) : null,
+      parentAnswer: isAskingFollowUp ? activeParentAnswer : null
     });
 
     roundAnswers.push({
-      question: getCurrentQuestionText(),
+      questionId: currentQ?.id || null,
+      id: currentQ?.id || null,
+      question: activeQuestionText,
+      parentQuestion: isAskingFollowUp ? (currentQ?.question || null) : null,
       isFollowUp: isAskingFollowUp,
-      category: setupConfig.category,
+      topic: currentQ?.topic || currentQ?.category || setupConfig.category,
+      category: currentQ?.category || setupConfig.category,
+      level: currentQ?.level || setupConfig.level || 'Mid Level',
+      idealKeywords: Array.isArray(currentQ?.idealKeywords) ? [...currentQ.idealKeywords] : [],
       answerText: telemetry.transcript,
       telemetry,
       evaluation,
@@ -771,10 +836,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     });
 
     // Check for adaptive follow-up question
-    const dynamicFollowUp = evaluation?.adaptiveFollowUpQuestion || currentQ.followUp;
+    const dynamicFollowUp = evaluation?.adaptiveFollowUpQuestion || currentQ?.followUp;
     if (!isAskingFollowUp && dynamicFollowUp) {
       isAskingFollowUp = true;
       activeFollowUpText = dynamicFollowUp;
+      activeParentAnswer = telemetry.transcript || '';
       liveTranscript = '';
       liveRawTranscript = '';
       manualAnswerBuffer = '';
@@ -790,6 +856,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     } else {
       isAskingFollowUp = false;
       activeFollowUpText = null;
+      activeParentAnswer = null;
       currentQIndex++;
       liveTranscript = '';
       liveRawTranscript = '';
@@ -907,7 +974,16 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       focusEvents: focusSnapshot.focusEvents,
       focusSummary: summarizeFocusEventsLocal(focusSnapshot.focusEvents),
       status: 'Completed',
-      feedbackSummary: `Simulated under ${interviewerName} rubric. Evaluation rigorously analyzed spoken technical depth, concrete quantitative evidence citations, and speech pacing under pressure.`
+      feedbackSummary: buildSessionFeedbackSummary(roundAnswers, {
+        interviewerName,
+        overallScore,
+        avgCorrectness: Math.round(avgCorrectness / count),
+        avgDepth: Math.round(avgDepth / count),
+        avgClarity: Math.round(avgClarity / count),
+        avgExamples: Math.round(avgExamples / count),
+        avgPace: paceCount > 0 ? Math.round(paceSum / paceCount) : 0,
+        totalFillers
+      })
     };
 
     if (onFinishRound) {
@@ -1041,7 +1117,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         actionContainer.innerHTML = `
           <div class="active-speaking-status">
             <span class="active-speaking-dot"></span>
-            ${interviewerName} is speaking... (${answerMode === 'auto' ? 'Direct Auto-Listen will start' : 'Click to Speak ready'})
+            ${escapeHtml(interviewerName)} is speaking... (${answerMode === 'auto' ? 'Direct Auto-Listen will start' : 'Click to Speak ready'})
           </div>
         `;
       }
@@ -1062,8 +1138,8 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
         <div class="glass-card" style="padding: 0.35rem 0.95rem; margin-bottom: 0.35rem; display: flex; justify-content: space-between; align-items: center; border-left: 3px solid #0ea5e9; flex-shrink: 0;">
           <div style="display: flex; align-items: center; gap: 0.55rem;">
             <span class="badge badge-cyan" style="font-size: 0.62rem; padding: 0.15rem 0.45rem;">LIVE INTERVIEW</span>
-            <span class="active-interview-role-title">${setupConfig.role}</span>
-            <span class="badge badge-purple" style="font-size: 0.62rem; padding: 0.15rem 0.45rem;">${setupConfig.level}</span>
+            <span class="active-interview-role-title">${escapeHtml(setupConfig.role)}</span>
+            <span class="badge badge-purple" style="font-size: 0.62rem; padding: 0.15rem 0.45rem;">${escapeHtml(setupConfig.level)}</span>
             <span style="font-size: 0.7rem; color: var(--text-muted); font-weight: 500;">• Question ${qNum} of ${totalQ}</span>
             ${isFollowUp ? '<span class="badge badge-amber" style="font-size: 0.62rem; padding: 0.15rem 0.45rem; animation: demo-dot-blink 1.2s infinite;">Adaptive Follow-Up</span>' : ''}
           </div>
@@ -1106,10 +1182,10 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
               <div class="human-avatar-root" style="display: flex; flex-direction: column; align-items: center; position: relative;">
                 <div class="avatar-frame-wrapper avatar-frame-lg">
                   <div class="avatar-glow-ring">
-                    <img 
-                      src="${interviewerImage}" 
-                      alt="${interviewerName}" 
-                      class="avatar-photo-base" 
+                    <img
+                      src="${escapeHtml(interviewerImage)}"
+                      alt="${escapeHtml(interviewerName)}"
+                      class="avatar-photo-base"
                       style="object-fit: cover; width: 100%; height: 100%; border-radius: 50%;"
                     />
                   </div>
@@ -1124,11 +1200,11 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
                 <!-- Name & Professional Title -->
                 <div style="text-align: center; margin-top: 4px;">
-                  <div class="active-interviewer-name">${interviewerName}</div>
-                  <div class="active-interviewer-title">${interviewerTitle}</div>
+                  <div class="active-interviewer-name">${escapeHtml(interviewerName)}</div>
+                  <div class="active-interviewer-title">${escapeHtml(interviewerTitle)}</div>
                   <div style="margin-top: 4px;">
                     <span class="badge ${interviewer.gender === 'male' ? 'badge-cyan' : 'badge-purple'}" style="font-size: 0.65rem; padding: 0.15rem 0.5rem; letter-spacing: 0.02em;">
-                      ${interviewerGenderBadge}
+                      ${escapeHtml(interviewerGenderBadge)}
                     </span>
                   </div>
                 </div>
@@ -1169,7 +1245,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
                 <div class="demo-video-overlay-grid"></div>
 
                 <div style="position: absolute; bottom: 6px; left: 6px; background: rgba(0,0,0,0.7); padding: 2px 6px; border-radius: 4px; font-size: 0.6rem; color: #38bdf8; backdrop-filter: blur(4px);">
-                  Vision Sensor • ${currentUser.name}
+                  Vision Sensor • ${escapeHtml(currentUser?.name || 'Candidate')}
                 </div>
 
                 <!-- Mic indicator bars on video -->
@@ -1198,8 +1274,8 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
               <span class="active-qnum-circle">
                 ${qNum}
               </span>
-              <span class="badge badge-cyan" style="font-size: 0.68rem;">${setupConfig.category}</span>
-              <span class="badge badge-purple" style="font-size: 0.68rem;">${setupConfig.level}</span>
+              <span class="badge badge-cyan" style="font-size: 0.68rem;">${escapeHtml(setupConfig.category)}</span>
+              <span class="badge badge-purple" style="font-size: 0.68rem;">${escapeHtml(setupConfig.level)}</span>
               <span class="badge active-question-count-badge" style="font-size: 0.68rem;">Question ${qNum} of ${totalQ}</span>
             </div>
 
@@ -1230,7 +1306,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           </div>
 
           <h2 class="active-question-title">
-            "${qText}"
+            "${escapeHtml(qText)}"
           </h2>
 
           <!-- 2-Column Answering Area: Left = Spoken Stream | Right = Manual Typing -->

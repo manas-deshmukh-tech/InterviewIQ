@@ -1244,11 +1244,15 @@ def record_question_history(
     now_iso = datetime.utcnow().isoformat()
 
     records = []
+    seen_qids = set()
     import uuid
     for idx, q in enumerate(questions):
-        qid = q.get("id") or f"q_{idx}_{uuid.uuid4().hex[:8]}"
+        qid = q.get("questionId") or q.get("id") or f"q_{idx}_{uuid.uuid4().hex[:8]}"
+        if qid in seen_qids:
+            continue
+        seen_qids.add(qid)
         qtext = q.get("question") or ""
-        topic = q.get("topic") or category or "General"
+        topic = q.get("topic") or q.get("category") or category or "General"
         cat = q.get("category") or category or role
         entry_id = f"qh_{uuid.uuid4().hex[:16]}"
         records.append((entry_id, user_id, interview_id, qid, qtext, role, topic, cat, now_iso))
@@ -1302,6 +1306,46 @@ def get_user_question_history_ids(
             seen.add(qid)
             result.append(qid)
     return result
+
+
+def get_user_question_history_hashes(
+    user_id: str,
+    role: Optional[str] = None,
+    limit: int = 150,
+    use_test_db: bool = False
+) -> List[str]:
+    """
+    Retrieves normalized SHA-256 text hashes of previously asked questions for
+    deduplication across local/fallback IDs as well as question bank IDs.
+    """
+    with get_connection(use_test_db=use_test_db) as conn:
+        cursor = conn.cursor()
+        if role:
+            cursor.execute("""
+                SELECT question_text FROM interview_question_history
+                WHERE user_id = ? AND role = ?
+                ORDER BY asked_at DESC LIMIT ?
+            """, (user_id, role, limit))
+        else:
+            cursor.execute("""
+                SELECT question_text FROM interview_question_history
+                WHERE user_id = ?
+                ORDER BY asked_at DESC LIMIT ?
+            """, (user_id, limit))
+        rows = cursor.fetchall()
+
+    seen = set()
+    hashes = []
+    for r in rows:
+        qtext = r["question_text"] if isinstance(r, dict) else r[0]
+        if not qtext:
+            continue
+        cleaned = " ".join(str(qtext).lower().split())
+        qhash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
+        if qhash not in seen:
+            seen.add(qhash)
+            hashes.append(qhash)
+    return hashes
 
 
 # ==================== Attempt Tracking (A1 -> Latest) Layer ====================

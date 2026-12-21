@@ -399,7 +399,10 @@ def evaluate_answer_with_ai(
     candidate_role: Optional[str] = "Software Engineer",
     question_category: Optional[str] = "Technical",
     experience_level: Optional[str] = "Mid Level",
-    delivery_telemetry: Optional[dict] = None
+    delivery_telemetry: Optional[dict] = None,
+    is_follow_up: bool = False,
+    parent_question: Optional[str] = None,
+    parent_answer: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     """
     Evaluates candidate answer using local Ollama (qwen2.5:1.5b) or OpenAI with structured JSON grading.
@@ -424,9 +427,19 @@ def evaluate_answer_with_ai(
     provider = config.get("provider", "Ollama").lower()
     telemetry = delivery_telemetry or {}
 
+    level_label = str(experience_level or "Mid Level").strip()
+    follow_up_instruction = (
+        "7. This is a FOLLOW-UP question. Grade strictly against the follow-up prompt using the parent question/answer only as background context, and set 'adaptiveFollowUpQuestion': null.\n"
+        if is_follow_up
+        else ""
+    )
+    level_guidance = (
+        "   - Calibrate Depth expectations strictly to experience level "
+        f"('{level_label}'): expect foundational clarity for Entry/Fresher, practical system reasoning for Mid Level, and architectural trade-offs/failure-mode depth for Senior/Staff.\n"
+    )
     system_prompt = (
         f"You are a Senior Principal Interviewer and Technical Evaluator for InterviewIQ evaluating a candidate "
-        f"for the role of '{candidate_role}' ({experience_level}).\n\n"
+        f"for the role of '{candidate_role}' ({level_label}).\n\n"
         "Evaluation Principles:\n"
         "1. Strictly judge whether the answer addresses the specific question asked.\n"
         "2. If the answer is completely off-topic (e.g. talking about movies, food, sports, or random unrelated topics), "
@@ -448,9 +461,11 @@ def evaluate_answer_with_ai(
         "5. Score four rubric dimensions (0 to 100):\n"
         "   - Correctness (40% weight): Technical validity, relevance, and accuracy.\n"
         "   - Depth (25% weight): Architectural rationale, trade-offs, internal mechanisms, complexity.\n"
+        f"{level_guidance}"
         "   - Examples (20% weight): Concrete project examples, STAR framework, and metrics.\n"
         "   - Clarity (15% weight): Structure, professional delivery, and conciseness.\n"
         "6. Output ONLY valid JSON matching this exact schema:\n"
+        f"{follow_up_instruction}"
         "{\n"
         "  \"overallScore\": <integer 0-100>,\n"
         "  \"isOffTopic\": <boolean>,\n"
@@ -470,9 +485,17 @@ def evaluate_answer_with_ai(
         "}"
     )
 
+    context_section = ""
+    if is_follow_up and parent_question:
+        context_section = (
+            f"Follow-Up Context — Original Parent Question: {parent_question}\n"
+            + (f"Candidate's Earlier Parent Answer: \"{(parent_answer or '')[:500]}\"\n" if parent_answer else "")
+        )
+
     user_prompt = (
-        f"Question Asked: {question}\n"
-        f"Category: {question_category}\n"
+        f"Question Asked{' (Follow-Up)' if is_follow_up else ''}: {question}\n"
+        f"{context_section}"
+        f"Category: {question_category} | Experience Level: {level_label}\n"
         f"Ideal/Benchmark Concepts: {ideal_answer or 'Comprehensive technical response'}\n"
         f"Ideal Technical Keywords: {', '.join(ideal_keywords or [])}\n"
         f"Candidate's Actual Answer: \"{text}\"\n\n"
