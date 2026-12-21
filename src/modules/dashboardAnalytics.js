@@ -668,17 +668,25 @@ export function renderDashboardMarkup(analytics, activeRange = 'all', preparatio
             </p>
           </div>
         ` : `
-          <div class="dash-insight-list">
+          <div class="dash-insight-list dash-weakness-grid">
             ${weaknesses.map(item => `
-              <div class="dash-insight-card dash-insight-weakness">
+              <div class="dash-insight-card dash-insight-weakness dash-insight-compact">
                 <div class="dash-insight-head">
                   <span class="dash-insight-dim">${escapeHtml(item.dimension)}</span>
                   <span class="dash-score-pill ${item.score < 50 ? 'dash-score-low' : 'dash-score-warn'}">${item.score}%</span>
                 </div>
                 <div class="dash-insight-title">${escapeHtml(item.title)}</div>
-                <p class="dash-insight-desc">${escapeHtml(item.explanation)}</p>
                 <div class="dash-insight-meta">${escapeHtml(item.evidence)}</div>
-                <div class="dash-insight-tip"><strong>How to improve:</strong> ${escapeHtml(item.suggestion)}</div>
+                <details class="dash-improve-details">
+                  <summary class="dash-improve-summary">
+                    <span>How to improve</span>
+                    <span class="dash-improve-chevron" aria-hidden="true">▾</span>
+                  </summary>
+                  <div class="dash-improve-body">
+                    <p class="dash-insight-desc">${escapeHtml(item.explanation)}</p>
+                    <div class="dash-insight-tip"><strong>Action:</strong> ${escapeHtml(item.suggestion)}</div>
+                  </div>
+                </details>
               </div>
             `).join('')}
           </div>
@@ -969,19 +977,31 @@ export function renderDashboardMarkup(analytics, activeRange = 'all', preparatio
     </section>
   `;
 
+  const overviewChartsRow = `
+    <div class="dash-two-col dash-analytics-row">
+      ${trendSection}
+      ${rubricSection}
+    </div>
+  `;
+
+  const bottomSummaryRow = prepSummarySection ? `
+    <div class="dash-two-col dash-bottom-summary-row">
+      ${progressSection}
+      ${prepSummarySection}
+    </div>
+  ` : progressSection;
+
   return `
     <div class="dash-container fade-in" data-testid="dashboard-analytics">
       ${headerSection}
       ${onboardingSection}
       ${kpiCardsSection}
-      ${trendSection}
-      ${strengthsWeaknessesSection}
-      ${rubricSection}
-      ${rolesSection}
+      ${overviewChartsRow}
       ${recentSection}
+      ${strengthsWeaknessesSection}
+      ${rolesSection}
       ${nextStepsSection}
-      ${progressSection}
-      ${prepSummarySection}
+      ${bottomSummaryRow}
     </div>
   `;
 }
