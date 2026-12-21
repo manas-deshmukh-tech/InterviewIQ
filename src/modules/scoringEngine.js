@@ -784,3 +784,158 @@ function generateCoachingTips({ correctness, depth, clarity, examplesScore, deli
 
   return tips;
 }
+
+export const SUPPORTED_DIFFICULTY_LEVELS = [
+  'Fresher / Entry',
+  'Mid Level',
+  'Senior',
+  'Staff / Architect'
+];
+
+export function normalizeDifficultyTier(rawLevel) {
+  const cleaned = String(rawLevel || '').trim().toLowerCase();
+  if (!cleaned) return 'Mid Level';
+  if (cleaned.includes('fresher') || cleaned.includes('entry') || cleaned.includes('junior') || cleaned.includes('intern')) {
+    return 'Fresher / Entry';
+  }
+  if (cleaned.includes('staff') || cleaned.includes('principal') || cleaned.includes('architect')) {
+    return 'Staff / Architect';
+  }
+  if (cleaned.includes('senior') || cleaned.includes('lead')) {
+    return 'Senior';
+  }
+  return 'Mid Level';
+}
+
+/**
+ * Evaluates running base-question performance to decide whether to step interview difficulty
+ * up or down by at most one supported tier. Never reacts to a single answer or insufficient data.
+ */
+export function evaluateAdaptiveDifficulty({
+  currentLevel = 'Mid Level',
+  baseAnswers = [],
+  minSampleSize = 2,
+  lastAdjustedAtCount = 0
+} = {}) {
+  const normCurrent = normalizeDifficultyTier(currentLevel);
+  const currentIdx = SUPPORTED_DIFFICULTY_LEVELS.indexOf(normCurrent);
+  const safeMin = Math.max(2, Number(minSampleSize) || 2);
+
+  const valid = (Array.isArray(baseAnswers) ? baseAnswers : []).filter((a) => {
+    if (!a || a.isFollowUp) return false;
+    const txt = String(a.answerText || '').trim();
+    if (!txt || txt.includes('Unattempted')) return false;
+    const score = a?.evaluation?.overallScore;
+    return typeof score === 'number' && Number.isFinite(score);
+  });
+
+  if (valid.length < safeMin) {
+    return {
+      adjusted: false,
+      direction: 'steady',
+      previousLevel: normCurrent,
+      nextLevel: normCurrent,
+      sampleSize: valid.length,
+      rollingAvg: valid.length > 0 ? Math.round(valid.reduce((s, a) => s + a.evaluation.overallScore, 0) / valid.length) : null,
+      reason: `Need at least ${safeMin} evaluated base responses before adjusting difficulty.`
+    };
+  }
+
+  // Require at least 2 answers since last difficulty transition to avoid ping-pong oscillation
+  if (lastAdjustedAtCount > 0 && (valid.length - lastAdjustedAtCount) < 2) {
+    const rollingAvg = Math.round(valid.reduce((s, a) => s + a.evaluation.overallScore, 0) / valid.length);
+    return {
+      adjusted: false,
+      direction: 'steady',
+      previousLevel: normCurrent,
+      nextLevel: normCurrent,
+      sampleSize: valid.length,
+      rollingAvg,
+      reason: 'Stabilizing at current difficulty tier before considering another shift.'
+    };
+  }
+
+  const scores = valid.map((a) => Number(a.evaluation.overallScore));
+  const rollingAvg = Math.round(scores.reduce((s, n) => s + n, 0) / scores.length);
+  const recentScores = scores.slice(-2);
+  const recentAvg = Math.round(recentScores.reduce((s, n) => s + n, 0) / recentScores.length);
+  const latestScore = scores[scores.length - 1];
+
+  if (rollingAvg >= 82 && recentAvg >= 82 && latestScore >= 75 && currentIdx < SUPPORTED_DIFFICULTY_LEVELS.length - 1) {
+    const nextLevel = SUPPORTED_DIFFICULTY_LEVELS[currentIdx + 1];
+    return {
+      adjusted: true,
+      direction: 'up',
+      previousLevel: normCurrent,
+      nextLevel,
+      sampleSize: valid.length,
+      rollingAvg,
+      reason: `Consistently strong content performance (${rollingAvg}% average across ${valid.length} base responses); stepped difficulty up to ${nextLevel}.`
+    };
+  }
+
+  if (rollingAvg < 50 && recentAvg < 55 && latestScore < 55 && currentIdx > 0) {
+    const nextLevel = SUPPORTED_DIFFICULTY_LEVELS[currentIdx - 1];
+    return {
+      adjusted: true,
+      direction: 'down',
+      previousLevel: normCurrent,
+      nextLevel,
+      sampleSize: valid.length,
+      rollingAvg,
+      reason: `Running content performance (${rollingAvg}% average across ${valid.length} base responses) is below 50%; stepped difficulty down to ${nextLevel}.`
+    };
+  }
+
+  return {
+    adjusted: false,
+    direction: 'steady',
+    previousLevel: normCurrent,
+    nextLevel: normCurrent,
+    sampleSize: valid.length,
+    rollingAvg,
+    reason: 'Running performance fits current difficulty tier.'
+  };
+}
+
+/**
+ * Selects an unseen question from poolQuestions matching targetLevel to adapt the upcoming
+ * slot without altering total question count or duplicating already queued/asked prompts.
+ */
+export function selectNextAdaptiveQuestion({
+  remainingQuestions = [],
+  poolQuestions = [],
+  targetLevel = 'Mid Level',
+  askedQuestions = []
+} = {}) {
+  const normTarget = normalizeDifficultyTier(targetLevel);
+  const currentSlot = Array.isArray(remainingQuestions) && remainingQuestions.length > 0 ? remainingQuestions[0] : null;
+  if (!currentSlot) {
+    return { swapped: false, question: null, targetLevel: normTarget };
+  }
+
+  const usedIds = new Set();
+  const usedTexts = new Set();
+  for (const q of [...(askedQuestions || []), ...(remainingQuestions || [])]) {
+    if (!q) continue;
+    const id = q.id || q.questionId;
+    if (id) usedIds.add(String(id));
+    const txt = String(q.question || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (txt) usedTexts.add(txt);
+  }
+
+  const candidate = (Array.isArray(poolQuestions) ? poolQuestions : []).find((pq) => {
+    if (!pq || !pq.question) return false;
+    if (normalizeDifficultyTier(pq.level) !== normTarget) return false;
+    const pid = pq.id || pq.questionId;
+    if (pid && usedIds.has(String(pid))) return false;
+    const ptxt = String(pq.question).trim().toLowerCase().replace(/\s+/g, ' ');
+    if (ptxt && usedTexts.has(ptxt)) return false;
+    return true;
+  });
+
+  if (candidate) {
+    return { swapped: true, question: candidate, targetLevel: normTarget };
+  }
+  return { swapped: false, question: currentSlot, targetLevel: normTarget };
+}

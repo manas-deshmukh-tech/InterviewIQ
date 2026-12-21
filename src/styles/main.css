@@ -6192,3 +6192,220 @@ body.logged-in-app #app.container {
 [data-theme="light"] .iq-report-q-tab-all.is-active {
   color: #ffffff;
 }
+
+/* ========================================================
+   P3 STEP 3: ONBOARDING, PRACTICE LOOP, SAVE BANNER & PRINT
+   ======================================================== */
+.dash-onboarding-card {
+  border-left: 4px solid var(--secondary);
+}
+
+.dash-onboarding-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.9rem;
+}
+
+.dash-onboarding-progress {
+  width: 100%;
+  height: 7px;
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 1rem;
+}
+
+.dash-onboarding-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--primary), var(--secondary));
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.dash-onboarding-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.85rem;
+}
+
+.dash-onboarding-step {
+  padding: 0.95rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.dash-onboarding-step.is-done {
+  border-color: rgba(16, 185, 129, 0.38);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.dash-onboarding-step-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dash-onboarding-step-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--secondary);
+  flex-shrink: 0;
+}
+
+.dash-onboarding-step.is-done .dash-onboarding-step-badge {
+  background: rgba(16, 185, 129, 0.22);
+  color: #10b981;
+}
+
+.dash-onboarding-step-title {
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.dash-onboarding-step-desc {
+  margin: 0;
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.dash-onboarding-done-tag {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #10b981;
+}
+
+[data-theme="light"] .dash-onboarding-step {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+[data-theme="light"] .dash-onboarding-step.is-done {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+.iq-report-save-banner {
+  padding: 0.85rem 1.25rem;
+  margin-bottom: 1.25rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.iq-report-save-banner.is-pending {
+  border-left: 4px solid #38bdf8;
+  color: var(--text-main);
+}
+
+.iq-report-save-banner.is-error {
+  border-left: 4px solid #ef4444;
+  color: #fca5a5;
+}
+
+[data-theme="light"] .iq-report-save-banner.is-error {
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.iq-report-topic-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-top: 0.75rem;
+}
+
+.iq-report-pillar-loop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+}
+
+.iq-report-pillar-loop-card {
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 12mm;
+  }
+
+  html,
+  body,
+  #app,
+  .app-main-content {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  #main-header,
+  .app-sidebar,
+  .app-top-header,
+  .iq-report-no-print,
+  .iq-nav-lock-banner,
+  #question-tabs-container,
+  #retake-interview-btn,
+  #print-report-btn,
+  #return-dashboard-btn,
+  #download-audio-btn,
+  #feedback-save-status-banner {
+    display: none !important;
+  }
+
+  .glass-card,
+  .iq-report-subcard,
+  .question-card-item,
+  .iq-report-plan-subbox {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  h1, h2, h3, h4, strong {
+    color: #0f172a !important;
+  }
+
+  p, span, li, div, label {
+    color: #1e293b !important;
+  }
+
+  .badge {
+    border: 1px solid #94a3b8 !important;
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+  }
+
+  .score-circle {
+    border: 4px solid #0284c7 !important;
+    background: #ffffff !important;
+  }
+}

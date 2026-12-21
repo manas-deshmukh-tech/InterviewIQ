@@ -1,7 +1,13 @@
 import { SpeechEngine } from './speechEngine.js';
 import { escapeHtml } from './dashboardAnalytics.js';
 import { SUPPORTED_SPEECH_LANGS } from './speechTranscriptNormalizer.js';
-import { evaluateAnswer, evaluateAnswerAsync } from './scoringEngine.js';
+import {
+  evaluateAnswer,
+  evaluateAnswerAsync,
+  evaluateAdaptiveDifficulty,
+  selectNextAdaptiveQuestion,
+  normalizeDifficultyTier
+} from './scoringEngine.js';
 import { PERSONAS, getInterviewer } from '../data/questionBank.js';
 import { FaceAnalysisEngine, renderFaceAlertOverlay, cleanupFaceBoundingBoxes } from './faceAnalysisEngine.js';
 import {
@@ -30,6 +36,42 @@ const DEFAULT_INTERVIEWER = {
   title: 'Executive Hiring Director',
   avatarImage: '/interviewers/vikram_malhotra.jpg'
 };
+
+/**
+ * Synchronizes the upcoming question slot with the current adaptive difficulty whenever
+ * an adaptive transition has occurred and the queued slot still targets an older tier.
+ * Preserves resume anchor questions, asked question history, total count, and duration.
+ */
+export function syncAdaptiveSlotIfNeeded({
+  questions = [],
+  nextIndex = 0,
+  currentLevel = 'Mid Level',
+  hasAdaptiveTransition = false,
+  adaptivePool = []
+} = {}) {
+  if (!hasAdaptiveTransition || !Array.isArray(questions) || nextIndex < 0 || nextIndex >= questions.length) {
+    return { swapped: false, question: questions?.[nextIndex] || null };
+  }
+  const queued = questions[nextIndex];
+  if (!queued || queued.isResumeQuestion || queued._adaptiveSynced) {
+    return { swapped: false, question: queued || null };
+  }
+  const normTarget = normalizeDifficultyTier(currentLevel);
+  if (normalizeDifficultyTier(queued.level) === normTarget) {
+    return { swapped: false, question: queued };
+  }
+  const swapRes = selectNextAdaptiveQuestion({
+    remainingQuestions: questions.slice(nextIndex),
+    poolQuestions: Array.isArray(adaptivePool) ? adaptivePool : [],
+    targetLevel: normTarget,
+    askedQuestions: questions.slice(0, nextIndex)
+  });
+  if (swapRes.swapped && swapRes.question) {
+    questions[nextIndex] = { ...swapRes.question, _adaptiveSynced: true };
+    return { swapped: true, question: questions[nextIndex] };
+  }
+  return { swapped: false, question: queued };
+}
 
 /**
  * Builds an evidence-backed session summary strictly from observed rubric scores,
@@ -313,6 +355,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
 
   let activeFollowUpText = recovery?.activeFollowUpText || null;
   let activeParentAnswer = recovery?.activeParentAnswer || null;
+  let currentDifficultyLevel = normalizeDifficultyTier(recovery?.currentDifficultyLevel || setupConfig.level || 'Mid Level');
+  let adaptiveDifficultyHistory = Array.isArray(recovery?.adaptiveDifficultyHistory) ? [...recovery.adaptiveDifficultyHistory] : [];
+  let lastAdaptiveAdjustedCount = Number(recovery?.lastAdaptiveAdjustedCount || 0);
   let latestMicVolume = null;
   let micVolumeSum = 0;
   let micVolumeCount = 0;
@@ -335,6 +380,9 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       isAskingFollowUp,
       activeFollowUpText,
       activeParentAnswer,
+      currentDifficultyLevel,
+      adaptiveDifficultyHistory,
+      lastAdaptiveAdjustedCount,
       remainingSeconds,
       liveTranscript,
       liveRawTranscript,
@@ -812,7 +860,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       questionObj: currentQ,
       answerText: telemetry.transcript,
       deliveryTelemetry: telemetry,
-      experienceLevel: setupConfig.level || currentQ?.level || 'Mid Level',
+      experienceLevel: currentDifficultyLevel || setupConfig.level || currentQ?.level || 'Mid Level',
       effectiveQuestionText: activeQuestionText,
       isFollowUp: isAskingFollowUp,
       parentQuestion: isAskingFollowUp ? (currentQ?.question || null) : null,
@@ -827,7 +875,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       isFollowUp: isAskingFollowUp,
       topic: currentQ?.topic || currentQ?.category || setupConfig.category,
       category: currentQ?.category || setupConfig.category,
-      level: currentQ?.level || setupConfig.level || 'Mid Level',
+      level: currentQ?.level || currentDifficultyLevel || setupConfig.level || 'Mid Level',
       idealKeywords: Array.isArray(currentQ?.idealKeywords) ? [...currentQ.idealKeywords] : [],
       answerText: telemetry.transcript,
       telemetry,
@@ -865,6 +913,36 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       speechEngine.reset();
 
       if (currentQIndex < setupConfig.questions.length) {
+        const diffDecision = evaluateAdaptiveDifficulty({
+          currentLevel: currentDifficultyLevel,
+          baseAnswers: roundAnswers,
+          minSampleSize: 2,
+          lastAdjustedAtCount: lastAdaptiveAdjustedCount
+        });
+        if (diffDecision.adjusted) {
+          currentDifficultyLevel = diffDecision.nextLevel;
+          lastAdaptiveAdjustedCount = diffDecision.sampleSize;
+        }
+        const syncRes = syncAdaptiveSlotIfNeeded({
+          questions: setupConfig.questions,
+          nextIndex: currentQIndex,
+          currentLevel: currentDifficultyLevel,
+          hasAdaptiveTransition: diffDecision.adjusted || adaptiveDifficultyHistory.length > 0,
+          adaptivePool: Array.isArray(setupConfig.adaptivePool) ? setupConfig.adaptivePool : []
+        });
+        if (diffDecision.adjusted) {
+          adaptiveDifficultyHistory.push({
+            atQuestionIndex: currentQIndex,
+            fromLevel: diffDecision.previousLevel,
+            toLevel: diffDecision.nextLevel,
+            direction: diffDecision.direction,
+            rollingAvg: diffDecision.rollingAvg,
+            sampleSize: diffDecision.sampleSize,
+            questionSwapped: Boolean(syncRes.swapped),
+            reason: diffDecision.reason
+          });
+        }
+
         persistRecoverySnapshot();
         renderInterviewUI();
         const manualInput = container.querySelector('#active-manual-input');
@@ -941,7 +1019,10 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       userId: currentUser.id,
       category: setupConfig.category,
       role: setupConfig.role,
-      level: setupConfig.level,
+      level: currentDifficultyLevel || setupConfig.level,
+      initialLevel: setupConfig.level,
+      finalLevel: currentDifficultyLevel,
+      adaptiveDifficultyHistory,
       persona: interviewerName,
       mode: setupConfig.mode,
       timerMinutes: setupConfig.timerMinutes,
@@ -1139,7 +1220,8 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
           <div style="display: flex; align-items: center; gap: 0.55rem;">
             <span class="badge badge-cyan" style="font-size: 0.62rem; padding: 0.15rem 0.45rem;">LIVE INTERVIEW</span>
             <span class="active-interview-role-title">${escapeHtml(setupConfig.role)}</span>
-            <span class="badge badge-purple" style="font-size: 0.62rem; padding: 0.15rem 0.45rem;">${escapeHtml(setupConfig.level)}</span>
+            <span class="badge badge-purple" style="font-size: 0.62rem; padding: 0.15rem 0.45rem;">${escapeHtml(currentDifficultyLevel)}</span>
+            ${adaptiveDifficultyHistory.length > 0 ? `<span class="badge badge-emerald" style="font-size: 0.6rem; padding: 0.15rem 0.42rem;" title="${escapeHtml(adaptiveDifficultyHistory[adaptiveDifficultyHistory.length - 1].reason)}">Adaptive ${adaptiveDifficultyHistory[adaptiveDifficultyHistory.length - 1].direction === 'up' ? '▲' : '▼'}</span>` : ''}
             <span style="font-size: 0.7rem; color: var(--text-muted); font-weight: 500;">• Question ${qNum} of ${totalQ}</span>
             ${isFollowUp ? '<span class="badge badge-amber" style="font-size: 0.62rem; padding: 0.15rem 0.45rem; animation: demo-dot-blink 1.2s infinite;">Adaptive Follow-Up</span>' : ''}
           </div>
@@ -1275,7 +1357,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
                 ${qNum}
               </span>
               <span class="badge badge-cyan" style="font-size: 0.68rem;">${escapeHtml(setupConfig.category)}</span>
-              <span class="badge badge-purple" style="font-size: 0.68rem;">${escapeHtml(setupConfig.level)}</span>
+              <span class="badge badge-purple" style="font-size: 0.68rem;">${escapeHtml(currentDifficultyLevel)}</span>
               <span class="badge active-question-count-badge" style="font-size: 0.68rem;">Question ${qNum} of ${totalQ}</span>
             </div>
 

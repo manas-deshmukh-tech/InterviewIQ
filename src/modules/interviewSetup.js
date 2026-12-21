@@ -6,6 +6,146 @@ import { generateInterviewSessionId, requestInterviewFullscreen } from './focusM
 
 const SETUP_STATE_STORAGE_KEY = 'interviewiq_setup_state_v1';
 
+const LEGACY_ROLE_ALIASES = {
+  'software engineer': 'software_developer',
+  'software engineering': 'software_developer',
+  'backend engineer': 'software_developer',
+  'backend developer': 'software_developer',
+  'swe': 'software_developer',
+  'sde': 'software_developer',
+  'full stack engineer': 'full_stack_developer',
+  'fullstack engineer': 'full_stack_developer',
+  'fullstack developer': 'full_stack_developer',
+  'full-stack developer': 'full_stack_developer',
+  'full-stack engineer': 'full_stack_developer',
+  'python': 'python_developer',
+  'python engineer': 'python_developer',
+  'java': 'java_developer',
+  'java engineer': 'java_developer',
+  'bi analyst': 'data_analyst',
+  'analytics engineer': 'data_analyst',
+  'ml engineer': 'aiml_engineer',
+  'ai engineer': 'aiml_engineer',
+  'machine learning engineer': 'aiml_engineer',
+  'ai / ml engineer': 'aiml_engineer',
+  'aiml engineer': 'aiml_engineer',
+  'security analyst': 'cybersecurity_analyst',
+  'cybersecurity': 'cybersecurity_analyst',
+  'cyber security analyst': 'cybersecurity_analyst',
+  'ux designer': 'uiux_designer',
+  'ui designer': 'uiux_designer',
+  'product designer': 'uiux_designer',
+  'ui / ux designer': 'uiux_designer',
+  'business analysis': 'business_analyst',
+  'hr': 'hr_interview',
+  'human resources': 'hr_interview',
+  'fresher': 'general_fresher',
+  'general fresher': 'general_fresher'
+};
+
+const BROAD_CATEGORY_ROLE_FALLBACKS = {
+  'software & engineering': 'software_developer',
+  'technical': 'software_developer',
+  'programming': 'software_developer',
+  'software': 'software_developer',
+  'sql': 'data_analyst',
+  'data & ai': 'data_scientist',
+  'data science': 'data_scientist',
+  'product & design': 'uiux_designer',
+  'design': 'uiux_designer',
+  'general & hr': 'hr_interview',
+  'behavioral': 'hr_interview',
+  'aptitude': 'general_fresher',
+  'general': 'general_fresher'
+};
+
+function findBuiltInRoleByToken(rawValue) {
+  const cleaned = String(rawValue || '').trim();
+  if (!cleaned) return null;
+  const lower = cleaned.toLowerCase();
+  const builtIn = INTERVIEW_ROLES.filter((r) => r.id !== 'custom_role');
+  const exact = builtIn.find(
+    (r) => r.id.toLowerCase() === lower || r.title.toLowerCase() === lower || String(r.categoryKey || '').toLowerCase() === lower
+  );
+  if (exact) return exact;
+  const aliasId = LEGACY_ROLE_ALIASES[lower];
+  if (aliasId) {
+    return builtIn.find((r) => r.id === aliasId) || null;
+  }
+  return null;
+}
+
+/**
+ * Resolves canonical built-in roles, supported legacy aliases, broad fallback categories,
+ * and genuine custom role titles without forcing real custom roles into standard tracks.
+ */
+export function resolveTargetInterviewRole({
+  roleId = '',
+  role = '',
+  targetRole = '',
+  customRoleTitle = '',
+  customRoleName = '',
+  category = ''
+} = {}) {
+  const explicitCustom = String(customRoleTitle || customRoleName || '').trim();
+  const cleanRoleId = String(roleId || '').trim();
+  if (cleanRoleId && cleanRoleId !== 'custom_role') {
+    const byId = findBuiltInRoleByToken(cleanRoleId);
+    if (byId) {
+      return { roleId: byId.id, roleTitle: byId.title, categoryKey: byId.categoryKey, isCustom: false, customRoleTitle: '' };
+    }
+  }
+
+  const primary = String(role || targetRole || '').trim();
+  if (explicitCustom && (!primary || primary.toLowerCase() === 'other / custom role' || primary.toLowerCase() === 'custom_role')) {
+    const aliasedCustom = findBuiltInRoleByToken(explicitCustom);
+    if (aliasedCustom) {
+      return { roleId: aliasedCustom.id, roleTitle: aliasedCustom.title, categoryKey: aliasedCustom.categoryKey, isCustom: false, customRoleTitle: '' };
+    }
+    return { roleId: 'custom_role', roleTitle: explicitCustom, categoryKey: 'Other / Custom Role', isCustom: true, customRoleTitle: explicitCustom };
+  }
+
+  if (primary) {
+    const matched = findBuiltInRoleByToken(primary);
+    if (matched) {
+      return { roleId: matched.id, roleTitle: matched.title, categoryKey: matched.categoryKey, isCustom: false, customRoleTitle: '' };
+    }
+    // Check if primary itself is an explicit broad category placeholder (e.g., report stored category in role field)
+    const broadId = BROAD_CATEGORY_ROLE_FALLBACKS[primary.toLowerCase()];
+    if (broadId) {
+      const catRole = INTERVIEW_ROLES.find((r) => r.id === broadId);
+      if (catRole) {
+        return { roleId: catRole.id, roleTitle: catRole.title, categoryKey: catRole.categoryKey, isCustom: false, customRoleTitle: '' };
+      }
+    }
+    if (primary.toLowerCase() !== 'other / custom role' && primary.toLowerCase() !== 'custom_role') {
+      return { roleId: 'custom_role', roleTitle: primary, categoryKey: 'Other / Custom Role', isCustom: true, customRoleTitle: primary };
+    }
+  }
+
+  if (explicitCustom) {
+    return { roleId: 'custom_role', roleTitle: explicitCustom, categoryKey: 'Other / Custom Role', isCustom: true, customRoleTitle: explicitCustom };
+  }
+
+  const cleanCat = String(category || '').trim();
+  if (cleanCat) {
+    const directCat = findBuiltInRoleByToken(cleanCat);
+    if (directCat) {
+      return { roleId: directCat.id, roleTitle: directCat.title, categoryKey: directCat.categoryKey, isCustom: false, customRoleTitle: '' };
+    }
+    const broadId = BROAD_CATEGORY_ROLE_FALLBACKS[cleanCat.toLowerCase()];
+    if (broadId) {
+      const catRole = INTERVIEW_ROLES.find((r) => r.id === broadId);
+      if (catRole) {
+        return { roleId: catRole.id, roleTitle: catRole.title, categoryKey: catRole.categoryKey, isCustom: false, customRoleTitle: '' };
+      }
+    }
+  }
+
+  const defRole = INTERVIEW_ROLES[0];
+  return { roleId: defRole.id, roleTitle: defRole.title, categoryKey: defRole.categoryKey, isCustom: false, customRoleTitle: '' };
+}
+
 export function getResumeAnchorLimit(targetCount = 5) {
   const goal = Math.max(1, Number(targetCount) || 5);
   return goal >= 5 ? Math.min(3, goal) : Math.min(2, goal);
@@ -188,6 +328,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
 
   const parentAttemptId = initialConfig?.parentAttemptId || initialConfig?.parent_attempt_id || null;
   const initialAttemptNumber = initialConfig?.attemptNumber || initialConfig?.attempt_number || null;
+  let focusTopic = String(initialConfig?.focusTopic || initialConfig?.targetTopic || '').trim();
 
   const ROLE_CATEGORIES = [
     { 
@@ -221,21 +362,10 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
   ];
 
   if (initialConfig) {
-    if (initialConfig.roleId) selectedRoleId = initialConfig.roleId;
-    else if (initialConfig.role) {
-      const matched = INTERVIEW_ROLES.find(
-        r => r.title.toLowerCase() === initialConfig.role.toLowerCase() || r.id.toLowerCase() === initialConfig.role.toLowerCase()
-      );
-      if (matched) {
-        selectedRoleId = matched.id;
-      } else {
-        selectedRoleId = 'custom_role';
-        customRoleTitle = initialConfig.role;
-      }
-    }
-    if (initialConfig.customRoleTitle) {
-      selectedRoleId = 'custom_role';
-      customRoleTitle = initialConfig.customRoleTitle;
+    const resolvedTarget = resolveTargetInterviewRole(initialConfig);
+    selectedRoleId = resolvedTarget.roleId;
+    if (resolvedTarget.isCustom) {
+      customRoleTitle = resolvedTarget.customRoleTitle;
     }
     if (initialConfig.level) selectedLevel = normalizeSetupLevel(initialConfig.level);
     if (initialConfig.mode) selectedMode = initialConfig.mode;
@@ -422,6 +552,17 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
         <!-- ========================================================
              STEP CONTENT CONTAINER
              ======================================================== -->
+        ${focusTopic ? `
+          <div id="setup-focus-topic-banner" class="glass-card" style="padding: 0.9rem 1.25rem; margin-bottom: 1.25rem; border-left: 4px solid var(--secondary); display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+            <div>
+              <span class="badge badge-cyan" style="font-size: 0.68rem; margin-bottom: 0.25rem;">Targeted Practice Focus</span>
+              <div style="font-size: 0.92rem; color: var(--text-main); font-weight: 700;">
+                Prioritizing questions related to: <span style="color: var(--secondary);">${escapeHtml(focusTopic)}</span>
+              </div>
+            </div>
+            <button type="button" id="clear-focus-topic-btn" class="btn btn-secondary btn-sm">Clear Focus</button>
+          </div>
+        ` : ''}
         ${renderStepContent(currentStep, selectedRole, effectiveRoleName, currentCategoryObj)}
 
       </div>
@@ -1128,6 +1269,14 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
       });
     }
 
+    const clearFocusTopicBtn = container.querySelector('#clear-focus-topic-btn');
+    if (clearFocusTopicBtn) {
+      clearFocusTopicBtn.addEventListener('click', () => {
+        focusTopic = '';
+        render();
+      });
+    }
+
     // Custom Role Input
     const customRoleInput = container.querySelector('#custom-role-input-box');
     const confirmCustomBtn = container.querySelector('#confirm-custom-role-btn');
@@ -1285,6 +1434,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
         await requestInterviewFullscreen(document.documentElement);
 
         let preparedQuestions = [];
+        let backendAdaptivePool = [];
         let attemptNumber = 1;
         let attemptLabel = 'Attempt 1';
         const resumeAnchorQuestions = questionSource === 'resume'
@@ -1305,13 +1455,15 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               resumeProjects: parsedResumeData ? (parsedResumeData.projects || []) : [],
               resumeQuestions: resumeAnchorQuestions,
               questionSource,
-              category: selectedRole.categoryKey
+              category: selectedRole.categoryKey,
+              focusTopic: focusTopic || null
             })
           });
           if (res.ok) {
             const json = await res.json();
             if (json.success && json.questions?.length) {
               preparedQuestions = json.questions;
+              backendAdaptivePool = Array.isArray(json.adaptivePool) ? json.adaptivePool : [];
               attemptNumber = json.attemptNumber || 1;
               attemptLabel = `Attempt ${attemptNumber}`;
             }
@@ -1328,6 +1480,9 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
           preparedQuestions,
           fallbackQuestions: previewQuestions
         });
+        const adaptivePool = backendAdaptivePool.length > 0
+          ? backendAdaptivePool
+          : getQuestionsForRole(selectedRole.categoryKey, customRoleTitle, selectedLevel, 45);
 
         clearSetupState();
 
@@ -1344,9 +1499,11 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
           saveRecording,
           projectName: assignedProject,
           questionSource,
+          focusTopic: focusTopic || null,
           resumeSkills: parsedResumeData ? (parsedResumeData.skills || []) : [],
           resumeProjects: parsedResumeData ? (parsedResumeData.projects || []) : [],
           questions,
+          adaptivePool,
           parentAttemptId: parentAttemptId || null,
           parent_attempt_id: parentAttemptId || null,
           attemptNumber: initialAttemptNumber || attemptNumber,

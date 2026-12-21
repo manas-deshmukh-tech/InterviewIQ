@@ -310,7 +310,7 @@ test('InterviewIQ P3 Step 2 — Metadata, Follow-Up Context, Feedback Summary & 
       const src = fs.readFileSync(path.resolve('src/modules/activeInterview.js'), 'utf8');
       assert.match(src, /escapeHtml\(qText\)/);
       assert.match(src, /escapeHtml\(setupConfig\.role\)/);
-      assert.match(src, /escapeHtml\(setupConfig\.level\)/);
+      assert.match(src, /escapeHtml\(currentDifficultyLevel\)/);
       assert.match(src, /escapeHtml\(setupConfig\.category\)/);
       assert.match(src, /escapeHtml\(currentUser\?\.name/);
     } finally {

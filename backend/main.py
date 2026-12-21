@@ -150,6 +150,7 @@ class PrepareQuestionsRequest(BaseModel):
     resumeQuestions: Optional[List[Dict[str, Any]]] = Field(default_factory=list)
     questionSource: Optional[str] = "builtin"
     category: Optional[str] = None
+    focusTopic: Optional[str] = None
 
 
 class BatchAnalyticsRequest(BaseModel):
@@ -325,7 +326,7 @@ def register_user(req: RegisterRequest):
     password_hash = sec.hash_password(req.password)
     user_id = f"usr_{int(time.time() * 1000)}"
     otp, otp_expires_at = sec.generate_secure_otp()
-    now_iso = datetime.utcnow().isoformat()
+    now_iso = sec.utc_now_iso()
 
     new_user_record = {
         "id": user_id,
@@ -389,8 +390,8 @@ def resend_otp(req: ResendOtpRequest):
     last_sent = user_record.get("otp_last_sent_at")
     if last_sent:
         try:
-            last_dt = datetime.fromisoformat(last_sent)
-            elapsed = (datetime.utcnow() - last_dt).total_seconds()
+            last_dt = sec.ensure_utc(datetime.fromisoformat(last_sent))
+            elapsed = (sec.utc_now() - last_dt).total_seconds()
             if elapsed < 60:
                 remaining = int(60 - elapsed)
                 raise HTTPException(
@@ -403,7 +404,7 @@ def resend_otp(req: ResendOtpRequest):
             pass
 
     new_otp, new_expires_at = sec.generate_secure_otp()
-    now_iso = datetime.utcnow().isoformat()
+    now_iso = sec.utc_now_iso()
 
     try:
         from email_service import send_otp_email
@@ -472,13 +473,13 @@ def verify_otp(req: VerifyOtpRequest):
             detail="Verification code has expired. Please request a new code."
         )
     try:
-        exp_dt = datetime.fromisoformat(stored_expiry)
+        exp_dt = sec.ensure_utc(datetime.fromisoformat(stored_expiry))
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Verification code is invalid or expired. Please request a new code."
         )
-    if datetime.utcnow() > exp_dt:
+    if sec.utc_now() > exp_dt:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Verification code has expired. Please request a new code."
@@ -830,8 +831,8 @@ def forgot_password(req: ForgotPasswordRequest):
     last_sent = user_record.get("reset_password_otp_last_sent_at")
     if last_sent:
         try:
-            last_dt = datetime.fromisoformat(last_sent)
-            elapsed = (datetime.utcnow() - last_dt).total_seconds()
+            last_dt = sec.ensure_utc(datetime.fromisoformat(last_sent))
+            elapsed = (sec.utc_now() - last_dt).total_seconds()
             if elapsed < 60:
                 remaining = int(60 - elapsed)
                 raise HTTPException(
@@ -845,9 +846,9 @@ def forgot_password(req: ForgotPasswordRequest):
 
     import secrets
     otp = str(secrets.randbelow(900000) + 100000)
-    now = datetime.utcnow()
-    expires_at = (now + timedelta(minutes=5)).isoformat()
-    now_iso = now.isoformat()
+    now = sec.utc_now()
+    expires_at = sec.utc_now_iso(now + timedelta(minutes=5))
+    now_iso = sec.utc_now_iso(now)
     otp_hash = sec.hash_otp(otp)
 
     try:
@@ -915,8 +916,8 @@ def verify_reset_otp(req: VerifyResetOtpRequest):
 
     # 2. Expiration check (5 mins)
     try:
-        exp_dt = datetime.fromisoformat(stored_expiry)
-        if datetime.utcnow() > exp_dt:
+        exp_dt = sec.ensure_utc(datetime.fromisoformat(stored_expiry))
+        if sec.utc_now() > exp_dt:
             db.update_user(user_record["id"], {
                 "reset_password_otp_hash": None,
                 "reset_password_otp_expires_at": None
@@ -959,7 +960,7 @@ def verify_reset_otp(req: VerifyResetOtpRequest):
     import secrets
     raw_reset_token = secrets.token_urlsafe(32)
     token_hash = sec.hash_otp(raw_reset_token)
-    token_expires_at = (datetime.utcnow() + timedelta(minutes=15)).isoformat()
+    token_expires_at = sec.utc_now_iso(sec.utc_now() + timedelta(minutes=15))
 
     db.update_user(user_record["id"], {
         "reset_password_otp_hash": None,
@@ -1021,8 +1022,8 @@ def reset_password(req: ResetPasswordRequest):
 
     # 3. Expiration check
     try:
-        exp_dt = datetime.fromisoformat(stored_token_expiry)
-        if datetime.utcnow() > exp_dt:
+        exp_dt = sec.ensure_utc(datetime.fromisoformat(stored_token_expiry))
+        if sec.utc_now() > exp_dt:
             db.update_user(user_record["id"], {
                 "reset_password_token_hash": None,
                 "reset_password_token_expires_at": None
@@ -1110,8 +1111,8 @@ def request_change_email(
     last_sent = user_record.get("pending_email_last_sent_at")
     if last_sent:
         try:
-            last_dt = datetime.fromisoformat(last_sent)
-            elapsed = (datetime.utcnow() - last_dt).total_seconds()
+            last_dt = sec.ensure_utc(datetime.fromisoformat(last_sent))
+            elapsed = (sec.utc_now() - last_dt).total_seconds()
             if elapsed < 60:
                 remaining = int(60 - elapsed)
                 raise HTTPException(
@@ -1126,7 +1127,7 @@ def request_change_email(
     # 5. Cryptographically secure OTP generation (10-minute expiry)
     otp, expires_at = sec.generate_secure_otp()
     otp_hash = sec.hash_otp(otp)
-    now_iso = datetime.utcnow().isoformat()
+    now_iso = sec.utc_now_iso()
 
     # 6. Dispatch genuine verification email via Gmail SMTP
     try:
@@ -1195,8 +1196,8 @@ def verify_change_email(
     stored_expiry = user_record.get("pending_email_expires_at")
     if stored_expiry:
         try:
-            exp_dt = datetime.fromisoformat(stored_expiry)
-            if datetime.utcnow() > exp_dt:
+            exp_dt = sec.ensure_utc(datetime.fromisoformat(stored_expiry))
+            if sec.utc_now() > exp_dt:
                 db.update_user(user_record["id"], {
                     "pending_email": None,
                     "pending_email_otp_hash": None,
@@ -1357,6 +1358,14 @@ def prepare_interview_questions(
         user_history_hashes=history_hashes,
         resume_questions=req.resumeQuestions or [],
         question_source=req.questionSource or "builtin",
+        focus_topic=req.focusTopic,
+    )
+    adaptive_pool = qb.get_adaptive_question_pool(
+        role=req.role,
+        selected_questions=selected,
+        user_history_ids=history_ids,
+        user_history_hashes=history_hashes,
+        custom_role_title=req.customRoleTitle or "",
     )
 
     # Determine candidate's sequential attempt number for this role
@@ -1366,10 +1375,12 @@ def prepare_interview_questions(
     return {
         "success": True,
         "questions": selected,
+        "adaptivePool": adaptive_pool,
         "targetCount": len(selected),
         "durationMinutes": req.durationMinutes,
         "role": req.role,
         "level": req.level,
+        "focusTopic": req.focusTopic,
         "attemptNumber": next_attempt_num,
         "attemptLabel": f"A{next_attempt_num}",
         "deduplication": {
@@ -1393,7 +1404,7 @@ def create_interview_session(
     5. Atomic storage in interview_sessions and interview_attempts tables.
     """
     user_id = current_user["id"]
-    inv_id = interview_data.get("id") or ("inv_" + str(int(datetime.utcnow().timestamp() * 1000)))
+    inv_id = interview_data.get("id") or ("inv_" + str(int(sec.utc_now().timestamp() * 1000)))
     existing_interview = db.get_interview_by_id(inv_id)
     if existing_interview and existing_interview.get("user_id") != user_id:
         raise HTTPException(
@@ -1461,7 +1472,7 @@ def create_interview_session(
         "overall_score": overall_score,
         "topicScores": topic_scores,
         "weaknesses": weaknesses,
-        "date": interview_data.get("date") or datetime.utcnow().isoformat()
+        "date": interview_data.get("date") or sec.utc_now_iso()
     }
 
     progression = qb.calculate_attempt_progression(

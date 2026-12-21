@@ -1,7 +1,7 @@
 import { interviewStore, authState } from './auth.js';
 import { renderInterviewSetup } from './interviewSetup.js';
 import { groupInterviewSessions, getSessionScore } from './interviewGrouping.js';
-import { renderStudentDashboard, escapeHtml } from './dashboardAnalytics.js';
+import { renderStudentDashboard, escapeHtml, markOnboardingStep } from './dashboardAnalytics.js';
 import { renderMyPreparation } from './preparation.js';
 import { mountMyProgress } from './myProgress.js';
 
@@ -74,12 +74,15 @@ export function renderAppLayout(container, {
   onEditProfile,
   onToggleTheme,
   currentTheme = 'dark',
-  initialSetupConfig = null
+  initialSetupConfig = null,
+  initialPracticeModuleIdx = null,
+  initialPrepTarget = null
 }) {
   const user = currentUser || authState.getCurrentUser() || { id: 'default', name: 'Candidate', email: 'candidate@interviewiq.com', role: 'Candidate' };
   let currentActiveTab = activeTab;
   let setupOverrideConfig = initialSetupConfig;
-  let activePracticeModuleIdx = null;
+  let activePracticeModuleIdx = Number.isFinite(Number(initialPracticeModuleIdx)) ? Number(initialPracticeModuleIdx) : null;
+  let prepTargetConfig = initialPrepTarget;
   let isSidebarCollapsed = readSidebarCollapsedPref();
 
   function getPageTitle(tab) {
@@ -899,6 +902,9 @@ export function renderAppLayout(container, {
           },
           onViewReport: (inv) => {
             if (onViewReport) onViewReport(inv);
+          },
+          onEditProfile: () => {
+            if (onEditProfile) onEditProfile();
           }
         });
       }
@@ -990,8 +996,11 @@ export function renderAppLayout(container, {
     if (currentActiveTab === 'my_preparation') {
       const prepRoot = container.querySelector('#subview-my-preparation');
       if (prepRoot) {
+        const searchSeed = prepTargetConfig?.search || prepTargetConfig?.topic || '';
+        prepTargetConfig = null;
         renderMyPreparation(prepRoot, {
           currentUser: user,
+          initialSearch: searchSeed,
           onOpenPracticeModule: (modIdx) => {
             activePracticeModuleIdx = Number.isFinite(Number(modIdx)) ? Number(modIdx) : 0;
             currentActiveTab = 'practice_learn';
@@ -1013,6 +1022,7 @@ export function renderAppLayout(container, {
 
     // Start interview subview
     if (currentActiveTab === 'start_interview') {
+      markOnboardingStep('setupVisited', user.id);
       const subview = container.querySelector('#subview-interview-setup');
       if (subview) {
         renderInterviewSetup(

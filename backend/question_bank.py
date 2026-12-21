@@ -519,6 +519,7 @@ def select_calibrated_questions(
     user_history_hashes: Optional[List[str]] = None,
     resume_questions: Optional[List[Dict[str, Any]]] = None,
     question_source: str = "builtin",
+    focus_topic: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Master Selection and Deduplication Function:
@@ -591,7 +592,19 @@ def select_calibrated_questions(
         pool = custom_pool
 
     # Step C: Level Matching & Deduplication Sorting
-    # Partition into unencountered vs encountered
+    # Partition into unencountered vs encountered, prioritizing focus_topic matches when requested
+    focus_terms = [
+        tok for tok in str(focus_topic or "").lower().replace("&", " ").split()
+        if len(tok) >= 3
+    ]
+
+    def _matches_focus(q_obj: Dict[str, Any]) -> bool:
+        if not focus_terms:
+            return False
+        hay = f"{q_obj.get('topic', '')} {q_obj.get('category', '')} {q_obj.get('question', '')}".lower()
+        return any(tok in hay for tok in focus_terms)
+
+    unseen_focus = []
     unseen_exact_level = []
     unseen_other_level = []
     seen_exact_level = []
@@ -605,7 +618,9 @@ def select_calibrated_questions(
         is_seen = (bool(q_id) and q_id in history_set) or (bool(q_hash) and q_hash in history_hash_set)
 
         if not is_seen:
-            if is_exact_level:
+            if _matches_focus(q):
+                unseen_focus.append(q)
+            elif is_exact_level:
                 unseen_exact_level.append(q)
             else:
                 unseen_other_level.append(q)
@@ -616,11 +631,12 @@ def select_calibrated_questions(
                 seen_other_level.append(q)
 
     # Prioritization Order:
+    # 0. Unseen questions matching targeted weak focus_topic (when requested)
     # 1. Unseen questions matching candidate level exactly
     # 2. Unseen questions from other levels (provides breadth)
     # 3. Seen questions matching candidate level (least recently encountered)
     # 4. Seen questions from other levels
-    prioritized_pool = unseen_exact_level + unseen_other_level + seen_exact_level + seen_other_level
+    prioritized_pool = unseen_focus + unseen_exact_level + unseen_other_level + seen_exact_level + seen_other_level
 
     # Step D: Fill remaining slots up to target_count without duplicating questions
     for q in prioritized_pool:
@@ -639,6 +655,41 @@ def select_calibrated_questions(
             seen_texts.add(q_hash)
 
     return selected_questions[:target_count]
+
+
+def get_adaptive_question_pool(
+    role: str,
+    selected_questions: Optional[List[Dict[str, Any]]] = None,
+    user_history_ids: Optional[List[str]] = None,
+    user_history_hashes: Optional[List[str]] = None,
+    custom_role_title: str = "",
+) -> List[Dict[str, Any]]:
+    """Returns remaining unseen multi-level questions in a role bank for live difficulty adaptation."""
+    norm_role = normalize_role(role)
+    pool = QUESTION_BANK.get(norm_role)
+    if not pool or norm_role == "Other / Custom Role":
+        pool = []
+        for lvl in ("Fresher / Entry", "Mid Level", "Senior", "Staff / Architect"):
+            pool.extend(generate_custom_role_questions(custom_role_title or norm_role, level=lvl, count=4))
+
+    excluded_ids = {str(q.get("id") or q.get("questionId")) for q in (selected_questions or []) if (q.get("id") or q.get("questionId"))}
+    excluded_ids.update(str(hid) for hid in (user_history_ids or []) if hid)
+    excluded_hashes = {compute_question_hash(q.get("question", "")) for q in (selected_questions or []) if q.get("question")}
+    excluded_hashes.update(str(hh) for hh in (user_history_hashes or []) if hh)
+
+    candidates: List[Dict[str, Any]] = []
+    seen_texts = set(excluded_hashes)
+    for q in pool:
+        qid = str(q.get("id") or q.get("questionId") or "")
+        qhash = compute_question_hash(q.get("question", ""))
+        if qid and qid in excluded_ids:
+            continue
+        if qhash and qhash in seen_texts:
+            continue
+        if qhash:
+            seen_texts.add(qhash)
+        candidates.append(q)
+    return candidates
 
 # ==================== Topic Weakness & Adaptive Learning Engine ====================
 

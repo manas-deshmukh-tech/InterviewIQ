@@ -11,7 +11,7 @@ Handles:
 import os
 import secrets
 import hashlib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 import bcrypt
 import jwt
@@ -34,6 +34,29 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440
 OTP_EXPIRE_MINUTES = 10
 
 security_bearer = HTTPBearer(auto_error=False)
+
+
+# ==================== UTC Time Helpers ====================
+
+def utc_now() -> datetime:
+    """Returns timezone-aware current UTC datetime."""
+    return datetime.now(timezone.utc)
+
+
+def ensure_utc(dt: datetime) -> datetime:
+    """Normalizes naive or offset-aware datetimes to timezone-aware UTC."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def utc_now_iso(dt: Optional[datetime] = None) -> str:
+    """
+    Returns an ISO-8601 UTC timestamp string using timezone-aware UTC computation while
+    preserving naive-UTC serialization expected by existing database columns and callers.
+    """
+    target = ensure_utc(dt) if dt is not None else utc_now()
+    return target.replace(tzinfo=None).isoformat()
 
 
 # ==================== Password Policy & Strength Validation ====================
@@ -185,7 +208,7 @@ def generate_secure_otp() -> tuple:
     Generates a cryptographically secure 6-digit OTP and an ISO expiration timestamp (10 mins).
     """
     otp = str(secrets.randbelow(900000) + 100000)
-    expires_at = (datetime.utcnow() + timedelta(minutes=OTP_EXPIRE_MINUTES)).isoformat()
+    expires_at = utc_now_iso(utc_now() + timedelta(minutes=OTP_EXPIRE_MINUTES))
     return otp, expires_at
 
 
@@ -203,8 +226,8 @@ def verify_otp_timestamp(stored_otp: Optional[str], stored_expiry: Optional[str]
 
     if stored_expiry:
         try:
-            exp_dt = datetime.fromisoformat(stored_expiry)
-            if datetime.utcnow() > exp_dt:
+            exp_dt = ensure_utc(datetime.fromisoformat(stored_expiry))
+            if utc_now() > exp_dt:
                 return False  # OTP has expired
         except Exception:
             return False
@@ -230,10 +253,11 @@ def verify_hashed_otp(stored_hash: Optional[str], provided_otp: str) -> bool:
 def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
     """Creates a signed JWT access token containing subject identity and role."""
     to_encode = data.copy()
-    expire = datetime.utcnow() + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+    now = utc_now()
+    expire = now + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.update({
         "exp": expire,
-        "iat": datetime.utcnow()
+        "iat": now
     })
     return jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 

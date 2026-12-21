@@ -2,6 +2,144 @@ import { fetchDashboardAnalytics } from './dashboardData.js';
 import { interviewStore, authState, API_BASE } from './auth.js';
 import { fetchPreparationSummary } from './preparation.js';
 
+const STORAGE_ONBOARDING_PREFIX = 'iq_onboarding_state_v1_';
+
+export function readOnboardingPrefs(userId, storage = globalThis?.localStorage) {
+  const defaults = { dismissed: false, setupVisited: false, reportViewed: false };
+  if (!userId || !storage || typeof storage.getItem !== 'function') return defaults;
+  try {
+    const raw = storage.getItem(`${STORAGE_ONBOARDING_PREFIX}${userId}`);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    return {
+      dismissed: Boolean(parsed.dismissed),
+      setupVisited: Boolean(parsed.setupVisited),
+      reportViewed: Boolean(parsed.reportViewed)
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function markOnboardingStep(stepKey, userId, storage = globalThis?.localStorage) {
+  if (!userId || !storage || typeof storage.setItem !== 'function') return null;
+  if (!['dismissed', 'setupVisited', 'reportViewed'].includes(stepKey)) return null;
+  const current = readOnboardingPrefs(userId, storage);
+  const next = { ...current, [stepKey]: true };
+  try {
+    storage.setItem(`${STORAGE_ONBOARDING_PREFIX}${userId}`, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+}
+
+export function computeStudentOnboardingChecklist({
+  user = {},
+  completedCount = 0,
+  storage = globalThis?.localStorage
+} = {}) {
+  const userId = user?.id || null;
+  const prefs = readOnboardingPrefs(userId, storage);
+  const hasTrack = Boolean(String(user?.targetRole ?? user?.target_role ?? '').trim());
+  const hasLevel = Boolean(String(user?.level ?? '').trim());
+  const profileDone = hasTrack && hasLevel;
+  const interviewDone = Number(completedCount) >= 1;
+  const setupDone = Boolean(prefs.setupVisited || interviewDone);
+  const feedbackDone = Boolean(prefs.reportViewed);
+
+  const steps = [
+    {
+      id: 'profile',
+      title: 'Complete Profile',
+      description: 'Set your Target Engineering Track and Experience Level.',
+      done: profileDone,
+      ctaLabel: profileDone ? 'Completed' : 'Edit Profile',
+      btnId: 'dash-onb-profile-btn'
+    },
+    {
+      id: 'setup',
+      title: 'Configure Interview Setup',
+      description: 'Pick a role, round duration, or optional resume anchor.',
+      done: setupDone,
+      ctaLabel: setupDone ? 'Done' : 'Open Setup',
+      btnId: 'dash-onb-setup-btn'
+    },
+    {
+      id: 'interview',
+      title: 'Take First Mock Interview',
+      description: 'Answer evaluated questions with real-time voice or text.',
+      done: interviewDone,
+      ctaLabel: interviewDone ? 'Completed' : 'Start Interview',
+      btnId: 'dash-onb-interview-btn'
+    },
+    {
+      id: 'feedback',
+      title: 'Review Feedback Report',
+      description: 'Inspect rubric pillars, topic gaps, and targeted next steps.',
+      done: feedbackDone,
+      ctaLabel: feedbackDone ? 'Reviewed' : (interviewDone ? 'View Report' : 'Complete a round first'),
+      btnId: 'dash-onb-feedback-btn',
+      disabled: !interviewDone && !feedbackDone
+    }
+  ];
+
+  const doneCount = steps.filter((s) => s.done).length;
+  const allCompleted = doneCount === steps.length;
+  const showChecklist = !prefs.dismissed && !allCompleted;
+
+  return {
+    steps,
+    completedCount: doneCount,
+    totalCount: steps.length,
+    progressPct: Math.round((doneCount / steps.length) * 100),
+    isDismissed: prefs.dismissed,
+    allCompleted,
+    showChecklist
+  };
+}
+
+export function renderOnboardingChecklistMarkup(checklist) {
+  if (!checklist || !checklist.showChecklist) return '';
+  return `
+    <section class="glass-card dash-panel dash-onboarding-card" id="dash-onboarding-card" aria-label="Getting Started Onboarding Checklist">
+      <div class="dash-onboarding-header">
+        <div>
+          <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.25rem;">
+            <span class="badge badge-cyan">Getting Started</span>
+            <span class="badge badge-emerald" style="font-family: var(--font-mono);">${checklist.completedCount} / ${checklist.totalCount} Steps Complete</span>
+          </div>
+          <h3 class="dash-panel-title">Your InterviewIQ Quick-Start Workflow</h3>
+          <p class="dash-panel-sub">Follow these verified steps from profile setup to personalized feedback.</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="dash-onboarding-dismiss-btn" aria-label="Dismiss onboarding checklist">
+          Dismiss Checklist
+        </button>
+      </div>
+      <div class="dash-onboarding-progress" aria-hidden="true">
+        <div class="dash-onboarding-progress-fill" style="width: ${checklist.progressPct}%;"></div>
+      </div>
+      <div class="dash-onboarding-steps">
+        ${checklist.steps.map((step, idx) => `
+          <div class="dash-onboarding-step ${step.done ? 'is-done' : ''}" data-step-id="${escapeHtml(step.id)}">
+            <div class="dash-onboarding-step-head">
+              <span class="dash-onboarding-step-badge">${step.done ? '✓' : idx + 1}</span>
+              <strong class="dash-onboarding-step-title">${escapeHtml(step.title)}</strong>
+            </div>
+            <p class="dash-onboarding-step-desc">${escapeHtml(step.description)}</p>
+            ${!step.done ? `
+              <button type="button" class="btn btn-secondary btn-sm dash-onb-action-btn" id="${escapeHtml(step.btnId)}" ${step.disabled ? 'disabled' : ''}>
+                ${escapeHtml(step.ctaLabel)}
+              </button>
+            ` : `<span class="dash-onboarding-done-tag">✓ Completed</span>`}
+          </div>
+        `).join('')}
+      </div>
+    </section>
+  `;
+}
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -209,6 +347,11 @@ export function renderDashboardMarkup(analytics, activeRange = 'all', preparatio
   const recent = Array.isArray(analytics?.recentInterviews) ? analytics.recentInterviews : [];
   const recommendations = Array.isArray(analytics?.recommendations) ? analytics.recommendations : [];
   const progress = analytics?.learningProgress || {};
+  const onboarding = computeStudentOnboardingChecklist({
+    user,
+    completedCount: summary.totalAllTimeCompleted ?? summary.totalCompleted ?? 0
+  });
+  const onboardingSection = !hasFilteredEmpty ? renderOnboardingChecklistMarkup(onboarding) : '';
 
   // Header & Filters (Section A)
   const overviewSubtitle = state === 'empty' && !hasFilteredEmpty
@@ -311,6 +454,7 @@ export function renderDashboardMarkup(analytics, activeRange = 'all', preparatio
     return `
       <div class="dash-container fade-in" data-testid="dashboard-empty">
         ${headerSection}
+        ${onboardingSection}
         <section class="glass-card dash-empty-hero">
           <div class="dash-empty-icon">🎯</div>
           <h3 style="font-size: 1.45rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.5rem;">
@@ -828,6 +972,7 @@ export function renderDashboardMarkup(analytics, activeRange = 'all', preparatio
   return `
     <div class="dash-container fade-in" data-testid="dashboard-analytics">
       ${headerSection}
+      ${onboardingSection}
       ${kpiCardsSection}
       ${trendSection}
       ${strengthsWeaknessesSection}
@@ -849,7 +994,8 @@ export function renderStudentDashboard(container, {
   onNavigateTab,
   onStartInterviewWithConfig,
   onViewReport,
-  onOpenPracticeModule
+  onOpenPracticeModule,
+  onEditProfile
 } = {}) {
   const user = currentUser || authState.getCurrentUser();
   if (!container || !user) return;
@@ -858,6 +1004,48 @@ export function renderStudentDashboard(container, {
   let activeFetchSeq = 0;
 
   function bindCommonNavigationHandlers(analyticsData) {
+    const onbDismiss = container.querySelector('#dash-onboarding-dismiss-btn');
+    if (onbDismiss) {
+      onbDismiss.addEventListener('click', () => {
+        markOnboardingStep('dismissed', user.id);
+        const card = container.querySelector('#dash-onboarding-card');
+        if (card && typeof card.remove === 'function') {
+          card.remove();
+        } else if (analyticsData) {
+          container.innerHTML = renderDashboardMarkup(analyticsData, activeRange);
+          bindCommonNavigationHandlers(analyticsData);
+        }
+      });
+    }
+
+    const onbProfile = container.querySelector('#dash-onb-profile-btn');
+    if (onbProfile) {
+      onbProfile.addEventListener('click', () => {
+        if (typeof onEditProfile === 'function') onEditProfile();
+      });
+    }
+
+    const onbSetup = container.querySelector('#dash-onb-setup-btn, #dash-onb-interview-btn');
+    container.querySelectorAll('#dash-onb-setup-btn, #dash-onb-interview-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (onNavigateTab) onNavigateTab('start_interview');
+      });
+    });
+
+    const onbFeedback = container.querySelector('#dash-onb-feedback-btn');
+    if (onbFeedback) {
+      onbFeedback.addEventListener('click', async () => {
+        const latestId = analyticsData?.recentInterviews?.[0]?.id;
+        if (latestId && onViewReport) {
+          const inv = await interviewStore.getInterviewById(latestId);
+          if (inv) {
+            onViewReport(inv);
+            return;
+          }
+        }
+        if (onNavigateTab) onNavigateTab('my_interviews');
+      });
+    }
     const startBtns = container.querySelectorAll('#dash-start-interview-btn, #dash-empty-start-btn');
     startBtns.forEach(btn => {
       btn.addEventListener('click', () => {

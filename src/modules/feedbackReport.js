@@ -1,10 +1,104 @@
 import confetti from 'canvas-confetti';
 import { escapeHtml } from './dashboardAnalytics.js';
+import { interviewStore } from './auth.js';
+import { resolveTargetInterviewRole } from './interviewSetup.js';
 import { getSessionScore } from './interviewGrouping.js';
 import { fetchInterviewFocusEvents, renderFocusMonitoringSectionHtml } from './focusMonitor.js';
 import { getAudioFileExtension } from './speechEngine.js';
 
-export function renderFeedbackReport(container, rawReport, onReturnHome, onRetakeInterview) {
+const RUBRIC_PRACTICE_MAP = {
+  correctness: {
+    pillarLabel: 'Technical Correctness',
+    practiceModuleIdx: 1,
+    practiceModuleLabel: 'Technical Problem Articulation',
+    prepSearch: 'Algorithms',
+    guidance: 'Practice breaking down core concepts, boundary cases, and runtime invariants aloud.'
+  },
+  depth: {
+    pillarLabel: 'Engineering Depth',
+    practiceModuleIdx: 2,
+    practiceModuleLabel: 'System Design & Scalability',
+    prepSearch: 'Architecture',
+    guidance: 'Drill internal mechanisms, scalability bottlenecks, and trade-offs.'
+  },
+  clarity: {
+    pillarLabel: 'Articulation & Clarity',
+    practiceModuleIdx: 3,
+    practiceModuleLabel: 'Verbal Delivery & Cadence',
+    prepSearch: 'Behavioral',
+    guidance: 'Open with a thesis statement, structure points sequentially, and trim filler words.'
+  },
+  examples: {
+    pillarLabel: 'Examples & Evidence',
+    practiceModuleIdx: 0,
+    practiceModuleLabel: 'STAR Behavioral Framework',
+    prepSearch: 'Projects',
+    guidance: 'Ground every explanation in concrete project ownership and measurable before/after results.'
+  }
+};
+
+/**
+ * Maps weak rubric pillars (< 70%) strictly from recorded metrics and attempted answers.
+ * Never fabricates recommendations when answers were unattempted or metrics are absent.
+ */
+export function mapWeakPillarToPractice(metrics = {}, answers = []) {
+  const list = Array.isArray(answers) ? answers : [];
+  const hasAttempted = list.length === 0 || list.some((a) => {
+    const txt = String(a?.answerText || a?.text || '').trim();
+    return txt.length > 0 && !txt.includes('Unattempted');
+  });
+  if (!hasAttempted || !metrics || typeof metrics !== 'object') return [];
+
+  const recs = [];
+  for (const [key, cfg] of Object.entries(RUBRIC_PRACTICE_MAP)) {
+    const val = metrics[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val < 70) {
+      recs.push({
+        pillarKey: key,
+        pillarLabel: cfg.pillarLabel,
+        score: Math.round(val),
+        practiceModuleIdx: cfg.practiceModuleIdx,
+        practiceModuleLabel: cfg.practiceModuleLabel,
+        prepSearch: cfg.prepSearch,
+        guidance: cfg.guidance
+      });
+    }
+  }
+  return recs.sort((a, b) => a.score - b.score);
+}
+
+/**
+ * Builds deterministic feedback-to-practice navigation targets for a weak interview topic.
+ */
+export function mapWeakTopicToPracticeAction(topicEntry = {}, report = {}) {
+  const topicName = String(topicEntry?.topic || '').trim();
+  const lower = topicName.toLowerCase();
+  let practiceModuleIdx = 1;
+  if (lower.includes('design') || lower.includes('scal') || lower.includes('cache') || lower.includes('database') || lower.includes('sql')) {
+    practiceModuleIdx = 2;
+  } else if (lower.includes('project') || lower.includes('star') || lower.includes('behavioral') || lower.includes('hr') || lower.includes('leader')) {
+    practiceModuleIdx = 0;
+  }
+  const resolvedRole = resolveTargetInterviewRole({
+    roleId: report?.roleId,
+    role: report?.role,
+    targetRole: report?.targetRole,
+    customRoleTitle: report?.customRoleTitle || report?.customRoleName,
+    category: report?.category
+  });
+  return {
+    topic: topicName,
+    prepSearch: topicName,
+    targetRoleId: resolvedRole.roleId,
+    targetRole: resolvedRole.roleTitle,
+    customRoleTitle: resolvedRole.customRoleTitle,
+    focusTopic: topicName,
+    targetLevel: report?.level || 'Mid Level',
+    practiceModuleIdx
+  };
+}
+
+export function renderFeedbackReport(container, rawReport, onReturnHome, onRetakeInterview, extraCallbacks = {}) {
   const nested = (rawReport && typeof rawReport.report === 'object') ? rawReport.report : {};
 
   // Resolve authentic overall score through authoritative hierarchy
@@ -98,6 +192,17 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
   // Tab state: number (0 to answers.length - 1) or 'all'
   let selectedTab = 0;
   let fetchedFocusData = null;
+  let syncState = {
+    syncPending: Boolean(report.syncPending),
+    syncStatus: report.syncStatus || (report.syncPermanentError ? 'permanent_error' : (report.syncPending ? 'failed' : 'saved')),
+    syncError: report.syncError || null,
+    syncPermanentError: Boolean(report.syncPermanentError)
+  };
+  let unsubscribeSync = null;
+  let prePrintTab = null;
+
+  const { onOpenPreparation, onOpenPracticeModule } = extraCallbacks || {};
+  const weakPillarRecs = mapWeakPillarToPractice(metrics, answers);
 
   function getScoreColor(score) {
     if (typeof score !== 'number') return '#94a3b8';
@@ -369,13 +474,18 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
         <!-- Top Action Navigation -->
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.8rem; flex-wrap: wrap; gap: 1rem;">
           <div>
-            <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
               <span class="badge iq-report-attempt-pill">
                 Attempt ${attemptNum} ${deltaFromA1 !== 0 ? (deltaFromA1 > 0 ? `(+${deltaFromA1}% from Attempt 1)` : `(${deltaFromA1}% from Attempt 1)`) : ''}
               </span>
               <span class="badge badge-emerald">InterviewIQ Verified Audit</span>
               <span class="badge badge-purple">${escapeHtml(report.category || 'Technical')} Track</span>
               <span class="badge" style="background: rgba(255,255,255,0.08);">${escapeHtml(report.mode || 'Technical Practice')}</span>
+              ${Array.isArray(report.adaptiveDifficultyHistory) && report.adaptiveDifficultyHistory.length > 0 ? `
+                <span class="badge badge-cyan" title="${escapeHtml(report.adaptiveDifficultyHistory.map(h => `${h.fromLevel} -> ${h.toLevel} (${h.rollingAvg}%)`).join('; '))}">
+                  Adaptive Difficulty: ${escapeHtml(report.initialLevel || '')} → ${escapeHtml(report.finalLevel || report.level || '')}
+                </span>
+              ` : ''}
               ${answers[0]?.evaluation?.isPythonEngine ? `
                 <span class="badge" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
                   🐍 Python NLP Engine (FastAPI)
@@ -388,7 +498,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             </p>
           </div>
 
-          <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
+          <div class="iq-report-no-print" style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
             ${candidateAudioUrl ? `
               <button type="button" id="download-audio-btn" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px;">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -401,11 +511,28 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               </button>
             ` : '')}
 
+            <button type="button" id="print-report-btn" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px;">
+              🖨️ Print / Save PDF
+            </button>
+
             <button type="button" id="return-dashboard-btn" class="btn btn-primary">
               Return to Practice Dashboard
             </button>
           </div>
         </div>
+
+        ${syncState.syncStatus === 'saving' || syncState.syncStatus === 'retrying' ? `
+          <div id="feedback-save-status-banner" class="glass-card iq-report-save-banner is-pending iq-report-no-print" role="status" aria-live="polite">
+            <span>⏳ ${syncState.syncStatus === 'retrying' ? 'Retrying connection to save your interview report...' : 'Saving your evaluated interview session...'}</span>
+          </div>
+        ` : (syncState.syncStatus === 'failed' || syncState.syncStatus === 'permanent_error' ? `
+          <div id="feedback-save-status-banner" class="glass-card iq-report-save-banner is-error iq-report-no-print" role="alert">
+            <span>⚠️ ${escapeHtml(syncState.syncError || 'Could not sync interview session to server yet.')}</span>
+            ${!syncState.syncPermanentError ? `
+              <button type="button" id="retry-save-interview-btn" class="btn btn-secondary btn-sm">Retry Save</button>
+            ` : ''}
+          </div>
+        ` : '')}
 
         <!-- Hero Score & Standardized Scoring Summary -->
         <div class="glass-card" style="padding: 1.8rem; margin-bottom: 1.6rem; display: grid; grid-template-columns: 200px 1fr 270px; gap: 1.8rem; align-items: center;">
@@ -645,6 +772,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               const isFocus = score >= 50 && score < 70;
               const isProf = score >= 70 && score < 85;
               const col = isCrit ? '#ef4444' : (isFocus ? '#f59e0b' : (isProf ? '#38bdf8' : '#34d399'));
+              const cta = (isCrit || isFocus) ? mapWeakTopicToPracticeAction(t, report) : null;
               return `
                 <div class="iq-report-subcard iq-report-topic-card" style="border-left: 3px solid ${col};">
                   <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; margin-bottom: 0.5rem;">
@@ -660,11 +788,58 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                   <div class="iq-report-progress-track">
                     <div style="width: ${score}%; height: 100%; background: ${col}; border-radius: 999px;"></div>
                   </div>
+                  ${cta ? `
+                    <div class="iq-report-topic-actions iq-report-no-print">
+                      <button type="button" class="btn btn-secondary btn-sm iq-report-open-prep-btn" data-prep-search="${escapeHtml(cta.prepSearch)}" data-prep-topic="${escapeHtml(cta.topic)}">
+                        Open Prep Topic
+                      </button>
+                      <button type="button" class="btn btn-primary btn-sm iq-report-targeted-practice-btn" data-role-id="${escapeHtml(cta.targetRoleId)}" data-role="${escapeHtml(cta.targetRole)}" data-custom-role="${escapeHtml(cta.customRoleTitle || '')}" data-focus-topic="${escapeHtml(cta.focusTopic)}" data-level="${escapeHtml(cta.targetLevel)}">
+                        Targeted Practice →
+                      </button>
+                    </div>
+                  ` : ''}
                 </div>
               `;
             }).join('')}
           </div>
         </div>
+
+        ${weakPillarRecs.length > 0 ? `
+          <div class="glass-card" id="rubric-practice-loop-card" style="padding: 1.8rem; margin-bottom: 1.8rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem;">
+              <div>
+                <h3 style="font-size: 1.2rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.2rem;">
+                  Targeted Rubric Practice Loop
+                </h3>
+                <p style="font-size: 0.84rem; color: var(--text-secondary); margin: 0;">
+                  Weak rubric dimensions from your evaluated answers mapped directly to drills and preparation topics.
+                </p>
+              </div>
+              <span class="badge badge-amber">${weakPillarRecs.length} Weak Dimension${weakPillarRecs.length > 1 ? 's' : ''}</span>
+            </div>
+            <div class="iq-report-pillar-loop-grid">
+              ${weakPillarRecs.map((rec) => `
+                <div class="iq-report-subcard iq-report-pillar-loop-card">
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.45rem;">
+                    <strong style="color: var(--text-main); font-size: 0.94rem;">${escapeHtml(rec.pillarLabel)}</strong>
+                    <span class="badge badge-rose" style="font-family: var(--font-mono);">${rec.score}%</span>
+                  </div>
+                  <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.75rem;">
+                    ${escapeHtml(rec.guidance)}
+                  </p>
+                  <div class="iq-report-topic-actions iq-report-no-print">
+                    <button type="button" class="btn btn-primary btn-sm iq-report-open-drill-btn" data-practice-idx="${rec.practiceModuleIdx}">
+                      Drill: ${escapeHtml(rec.practiceModuleLabel)}
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm iq-report-open-prep-btn" data-prep-search="${escapeHtml(rec.prepSearch)}" data-prep-topic="${escapeHtml(rec.pillarLabel)}">
+                      Prep Roadmap
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
 
         <!-- ========================================================
              PERSONALIZED ADAPTIVE LEARNING PLAN
@@ -736,7 +911,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             </div>
 
             <!-- Tab Switcher -->
-            <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;" id="question-tabs-container">
+            <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;" id="question-tabs-container" class="iq-report-no-print">
               ${answers.map((ans, idx) => {
                 const isUnatt = !ans.answerText || ans.answerText.trim() === '' || ans.answerText === '(No answer submitted / Unattempted)';
                 const s = isUnatt ? 0 : (ans.evaluation?.overallScore ?? null);
@@ -784,12 +959,20 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
       retakeBtn.addEventListener('click', () => {
         revokeReportAudioUrls();
         if (onRetakeInterview) {
+          const resolvedRole = resolveTargetInterviewRole({
+            roleId: report.roleId,
+            role: report.role,
+            targetRole: report.targetRole,
+            customRoleTitle: report.customRoleTitle || report.customRoleName,
+            category: report.category
+          });
           onRetakeInterview({
             parentAttemptId: report.id,
             parent_attempt_id: report.id,
             attemptNumber: (report.attempt_number || report.attemptNumber || 1) + 1,
-            role: report.role || report.targetRole,
-            customRoleTitle: report.customRoleTitle || report.customRoleName || '',
+            roleId: resolvedRole.roleId,
+            role: resolvedRole.roleTitle,
+            customRoleTitle: resolvedRole.customRoleTitle,
             level: report.level,
             category: report.category,
             mode: report.mode,
@@ -824,6 +1007,82 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
       });
     }
 
+    const printBtn = container.querySelector('#print-report-btn');
+    if (printBtn) {
+      printBtn.addEventListener('click', () => {
+        onBeforePrint();
+        if (typeof window !== 'undefined' && typeof window.print === 'function') {
+          window.print();
+        }
+      });
+    }
+
+    const retrySaveBtn = container.querySelector('#retry-save-interview-btn');
+    if (retrySaveBtn) {
+      retrySaveBtn.addEventListener('click', async () => {
+        retrySaveBtn.disabled = true;
+        retrySaveBtn.textContent = 'Retrying...';
+        await interviewStore.retrySaveInterview(report.id);
+      });
+    }
+
+    container.querySelectorAll('.iq-report-open-prep-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        revokeReportAudioUrls();
+        const search = btn.getAttribute('data-prep-search') || '';
+        const topic = btn.getAttribute('data-prep-topic') || '';
+        if (typeof onOpenPreparation === 'function') {
+          onOpenPreparation({ topic, search });
+        } else if (onReturnHome) {
+          onReturnHome();
+        }
+      });
+    });
+
+    container.querySelectorAll('.iq-report-open-drill-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        revokeReportAudioUrls();
+        const modIdx = Number(btn.getAttribute('data-practice-idx') ?? 0);
+        if (typeof onOpenPracticeModule === 'function') {
+          onOpenPracticeModule(modIdx);
+        } else if (onReturnHome) {
+          onReturnHome();
+        }
+      });
+    });
+
+    container.querySelectorAll('.iq-report-targeted-practice-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        revokeReportAudioUrls();
+        const resolvedRole = resolveTargetInterviewRole({
+          roleId: btn.getAttribute('data-role-id') || report.roleId || '',
+          role: btn.getAttribute('data-role') || report.role || '',
+          targetRole: report.targetRole || '',
+          customRoleTitle: btn.getAttribute('data-custom-role') || report.customRoleTitle || '',
+          category: report.category || ''
+        });
+        const focusTopic = btn.getAttribute('data-focus-topic') || '';
+        const level = btn.getAttribute('data-level') || report.level || 'Mid Level';
+        if (onRetakeInterview) {
+          onRetakeInterview({
+            roleId: resolvedRole.roleId,
+            role: resolvedRole.roleTitle,
+            customRoleTitle: resolvedRole.customRoleTitle,
+            level,
+            category: report.category,
+            focusTopic,
+            targetTopic: focusTopic,
+            mode: 'practice',
+            timerMinutes: 15,
+            durationMinutes: 15,
+            persona: report.persona
+          });
+        } else if (onReturnHome) {
+          onReturnHome();
+        }
+      });
+    });
+
     const tabButtons = container.querySelectorAll('.question-tab-btn');
     tabButtons.forEach(btn => {
       btn.addEventListener('click', (e) => {
@@ -834,7 +1093,46 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
     });
   }
 
+  const onBeforePrint = () => {
+    if (selectedTab !== 'all' && answers.length > 1) {
+      if (prePrintTab === null) {
+        prePrintTab = selectedTab;
+      }
+      selectedTab = 'all';
+      render();
+    }
+  };
+
+  const onAfterPrint = () => {
+    if (prePrintTab !== null) {
+      selectedTab = prePrintTab;
+      prePrintTab = null;
+      render();
+    }
+  };
+
   render();
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+  }
+
+  if (report?.id && typeof interviewStore.subscribeSyncStatus === 'function') {
+    unsubscribeSync = interviewStore.subscribeSyncStatus((id, nextState) => {
+      if (String(id) !== String(report.id)) return;
+      syncState = {
+        syncPending: Boolean(nextState?.syncPending),
+        syncStatus: nextState?.syncStatus || 'saved',
+        syncError: nextState?.syncError || null,
+        syncPermanentError: Boolean(nextState?.syncPermanentError)
+      };
+      if (nextState?.interview && typeof nextState.interview === 'object') {
+        Object.assign(report, nextState.interview);
+      }
+      render();
+    });
+  }
 
   if (report?.id) {
     void fetchInterviewFocusEvents(report.id).then((res) => {
@@ -850,6 +1148,13 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
   }
 
   return {
-    cleanup: revokeReportAudioUrls
+    cleanup: () => {
+      revokeReportAudioUrls();
+      if (typeof unsubscribeSync === 'function') unsubscribeSync();
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('beforeprint', onBeforePrint);
+        window.removeEventListener('afterprint', onAfterPrint);
+      }
+    }
   };
 }

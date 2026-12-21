@@ -9,7 +9,7 @@ import { renderMentorDashboard, renderAdminDashboard } from './modules/roleDashb
 import { renderDemoInterview } from './modules/demoInterview.js';
 import { renderAppLayout } from './modules/appLayout.js';
 import { clearDashboardAnalyticsCache } from './modules/dashboardData.js';
-import { escapeHtml } from './modules/dashboardAnalytics.js';
+import { escapeHtml, markOnboardingStep } from './modules/dashboardAnalytics.js';
 import {
   saveActiveReportRef,
   loadActiveReportRef,
@@ -68,6 +68,8 @@ const state = {
         _recoveryState: initialRecovery.state
       }
     : null,
+  activePracticeModuleIdx: null,
+  activePrepTarget: null,
   activeReport: initialCachedReport,
   isDemoActive: Boolean(initialDemoRecovery.found),
   demoRecoveryState: initialDemoRecovery.found ? initialDemoRecovery.state : null,
@@ -959,8 +961,12 @@ export function renderApp() {
       activeTab: state.activeNavTab || 'dashboard',
       currentTheme: currentTheme,
       initialSetupConfig: state.activeSetupConfig,
+      initialPracticeModuleIdx: state.activePracticeModuleIdx,
+      initialPrepTarget: state.activePrepTarget,
       onTabChange: (newTab) => {
         state.activeNavTab = newTab;
+        state.activePracticeModuleIdx = null;
+        state.activePrepTarget = null;
       },
       onStartActiveInterview: (setupConfig) => {
         clearActiveReportRef();
@@ -1033,6 +1039,7 @@ export function renderApp() {
       renderApp();
       return;
     }
+    markOnboardingStep('reportViewed', state.currentUser?.id);
     document.body.classList.remove('logged-in-app');
     document.documentElement.classList.remove('logged-in-app');
     viewCleanup.set(renderFeedbackReport(
@@ -1053,6 +1060,24 @@ export function renderApp() {
         state.activeNavTab = 'start_interview';
         state.currentView = 'dashboard';
         renderApp();
+      },
+      {
+        onOpenPreparation: ({ topic, search }) => {
+          clearActiveReportRef();
+          state.activeReport = null;
+          state.activePrepTarget = { topic, search };
+          state.activeNavTab = 'my_preparation';
+          state.currentView = 'dashboard';
+          renderApp();
+        },
+        onOpenPracticeModule: (modIdx) => {
+          clearActiveReportRef();
+          state.activeReport = null;
+          state.activePracticeModuleIdx = modIdx;
+          state.activeNavTab = 'practice_learn';
+          state.currentView = 'dashboard';
+          renderApp();
+        }
       }
     ));
   } else {
@@ -1112,6 +1137,7 @@ if (state.currentUser || hasStoredAuthToken) {
     },
     onAuthenticated: () => {
       updateHeader();
+      void interviewStore.syncPendingInterviews(state.currentUser?.id);
       if (initialReportRef && !state.activeReport && !isNavigationLocked()) {
         interviewStore.getInterviewById(initialReportRef.interviewId).then((fetched) => {
           if (!state.currentUser || isNavigationLocked() || state.activeReport) return;

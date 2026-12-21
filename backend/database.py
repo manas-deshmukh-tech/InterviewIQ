@@ -819,23 +819,23 @@ def _init_db_body(conn: UnifiedConnection):
             (
                 "usr_cand_1", "Candidate", "candidate@interviewiq.io",
                 bcrypt_seed_hash, "Candidate", 1, None, None,
-                datetime.utcnow().isoformat(), "Full Stack Engineer", "Mid Level",
+                datetime.now(timezone.utc).isoformat(), "Full Stack Engineer", "Mid Level",
                 "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-                datetime.utcnow().isoformat()
+                datetime.now(timezone.utc).isoformat()
             ),
             (
                 "usr_mentor_1", "Dr. Sarah Chen", "sarah.chen@tech.org",
                 bcrypt_seed_hash, "Mentor", 1, None, None,
-                datetime.utcnow().isoformat(), "Lead Architect", "Senior",
+                datetime.now(timezone.utc).isoformat(), "Lead Architect", "Senior",
                 "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80",
-                datetime.utcnow().isoformat()
+                datetime.now(timezone.utc).isoformat()
             ),
             (
                 "usr_admin_1", "Marcus Vance", "admin@interviewiq.internal",
                 bcrypt_seed_hash, "Administrator", 1, None, None,
-                datetime.utcnow().isoformat(), "System Director", "Staff",
+                datetime.now(timezone.utc).isoformat(), "System Director", "Staff",
                 "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
-                datetime.utcnow().isoformat()
+                datetime.now(timezone.utc).isoformat()
             )
         ]
         cursor.executemany("""
@@ -870,7 +870,7 @@ def _init_db_body(conn: UnifiedConnection):
         """, (
             "inv_init_1", "usr_cand_1", "Backend Engineering Simulation: Database Architect",
             "Software & Engineering", "Database Architect", "Mid Level", 84,
-            "Technical Practice", sample_metrics, sample_report, datetime.utcnow().isoformat()
+            "Technical Practice", sample_metrics, sample_report, datetime.now(timezone.utc).isoformat()
         ))
         conn.commit()
 
@@ -966,7 +966,7 @@ def create_user(user: Dict[str, Any], use_test_db: bool = False) -> Dict[str, An
             user.get("verification_otp"), user.get("otp_expires_at"),
             user.get("consent_date"), target_role,
             level, user.get("avatar"),
-            user.get("created_at", datetime.utcnow().isoformat()),
+            user.get("created_at", datetime.now(timezone.utc).isoformat()),
             int(user.get("otp_attempts") or 0),
             user.get("otp_last_sent_at")
         ))
@@ -1132,7 +1132,7 @@ def save_interview(data: Dict[str, Any], enforced_user_id: Optional[str] = None,
         cursor = conn.cursor()
         is_mysql = conn._is_mysql
 
-        inv_id = data.get("id") or ("inv_" + str(int(datetime.utcnow().timestamp() * 1000)))
+        inv_id = data.get("id") or ("inv_" + str(int(datetime.now(timezone.utc).timestamp() * 1000)))
         user_id = enforced_user_id or data.get("userId") or data.get("user_id") or "usr_cand_1"
 
         if enforced_user_id:
@@ -1160,7 +1160,7 @@ def save_interview(data: Dict[str, Any], enforced_user_id: Optional[str] = None,
         else:
             overall_score = 0
         mode = data.get("mode") or "Technical Practice"
-        created_at = data.get("date") or datetime.utcnow().isoformat()
+        created_at = data.get("date") or datetime.now(timezone.utc).isoformat()
         attempt_number = int(data.get("attempt_number") or data.get("attemptNumber") or 1)
         parent_attempt_id = data.get("parent_attempt_id") or data.get("parentAttemptId")
 
@@ -1241,24 +1241,36 @@ def record_question_history(
     if not questions:
         return
 
-    now_iso = datetime.utcnow().isoformat()
-
-    records = []
-    seen_qids = set()
-    import uuid
-    for idx, q in enumerate(questions):
-        qid = q.get("questionId") or q.get("id") or f"q_{idx}_{uuid.uuid4().hex[:8]}"
-        if qid in seen_qids:
-            continue
-        seen_qids.add(qid)
-        qtext = q.get("question") or ""
-        topic = q.get("topic") or q.get("category") or category or "General"
-        cat = q.get("category") or category or role
-        entry_id = f"qh_{uuid.uuid4().hex[:16]}"
-        records.append((entry_id, user_id, interview_id, qid, qtext, role, topic, cat, now_iso))
+    now_iso = datetime.now(timezone.utc).isoformat()
 
     with get_connection(use_test_db=use_test_db) as conn:
         cursor = conn.cursor()
+        cursor.execute("""
+            SELECT question_id FROM interview_question_history
+            WHERE user_id = ? AND interview_id = ?
+        """, (user_id, interview_id))
+        existing_rows = cursor.fetchall()
+        existing_qids = {
+            (r["question_id"] if isinstance(r, dict) else r[0])
+            for r in existing_rows
+        }
+
+        records = []
+        seen_qids = set(existing_qids)
+        import uuid
+        for idx, q in enumerate(questions):
+            qid = q.get("questionId") or q.get("id") or f"q_{idx}_{uuid.uuid4().hex[:8]}"
+            if qid in seen_qids:
+                continue
+            seen_qids.add(qid)
+            qtext = q.get("question") or ""
+            topic = q.get("topic") or q.get("category") or category or "General"
+            cat = q.get("category") or category or role
+            entry_id = f"qh_{uuid.uuid4().hex[:16]}"
+            records.append((entry_id, user_id, interview_id, qid, qtext, role, topic, cat, now_iso))
+
+        if not records:
+            return
         if conn._is_mysql:
             cursor.executemany("""
                 INSERT IGNORE INTO interview_question_history (id, user_id, interview_id, question_id, question_text, role, topic, category, asked_at)
@@ -1409,33 +1421,56 @@ def save_interview_attempt(
 ) -> Dict[str, Any]:
     """
     Saves a formal attempt progression record (e.g. A1, A2, A3) for a candidate and role.
+    Idempotent on (user_id, interview_id) so retries never create duplicate attempt rows.
     """
     with get_connection(use_test_db=use_test_db) as conn:
         cursor = conn.cursor()
-
-        # Determine next attempt number for this candidate and role
-        cursor.execute("""
-            SELECT COUNT(*) AS cnt FROM interview_attempts
-            WHERE user_id = ? AND role = ?
-        """, (user_id, role))
-        cnt_row = cursor.fetchone()
-        count_attempts = cnt_row["cnt"] if isinstance(cnt_row, dict) else cnt_row[0]
-        attempt_num = int(count_attempts) + 1
-
-        attempt_id = f"att_{user_id[:8]}_{attempt_num}_{int(datetime.utcnow().timestamp())}"
-        now_iso = datetime.utcnow().isoformat()
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
 
         topic_scores_json = json.dumps(topic_scores)
         weaknesses_json = json.dumps(weaknesses)
         recommendations_json = json.dumps(recommendations)
 
         cursor.execute("""
-            INSERT INTO interview_attempts (id, user_id, role, attempt_number, interview_id, overall_score, topic_scores_json, weaknesses_json, recommendations_json, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            attempt_id, user_id, role, attempt_num, interview_id, int(overall_score),
-            topic_scores_json, weaknesses_json, recommendations_json, status, now_iso
-        ))
+            SELECT id, attempt_number, created_at FROM interview_attempts
+            WHERE user_id = ? AND interview_id = ?
+        """, (user_id, interview_id))
+        existing = cursor.fetchone()
+
+        if existing:
+            ex = dict(existing) if not isinstance(existing, dict) else existing
+            attempt_id = ex["id"]
+            attempt_num = int(ex.get("attempt_number") or 1)
+            created_at = ex.get("created_at") or now_iso
+            cursor.execute("""
+                UPDATE interview_attempts
+                SET role = ?, overall_score = ?, topic_scores_json = ?, weaknesses_json = ?, recommendations_json = ?, status = ?
+                WHERE id = ? AND user_id = ?
+            """, (
+                role, int(overall_score), topic_scores_json, weaknesses_json,
+                recommendations_json, status, attempt_id, user_id
+            ))
+            now_iso = created_at
+        else:
+            # Determine next attempt number for this candidate and role
+            cursor.execute("""
+                SELECT COUNT(*) AS cnt FROM interview_attempts
+                WHERE user_id = ? AND role = ?
+            """, (user_id, role))
+            cnt_row = cursor.fetchone()
+            count_attempts = cnt_row["cnt"] if isinstance(cnt_row, dict) else cnt_row[0]
+            attempt_num = int(count_attempts) + 1
+
+            attempt_id = f"att_{user_id[:8]}_{attempt_num}_{int(now_dt.timestamp())}"
+
+            cursor.execute("""
+                INSERT INTO interview_attempts (id, user_id, role, attempt_number, interview_id, overall_score, topic_scores_json, weaknesses_json, recommendations_json, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                attempt_id, user_id, role, attempt_num, interview_id, int(overall_score),
+                topic_scores_json, weaknesses_json, recommendations_json, status, now_iso
+            ))
 
     return {
         "id": attempt_id,
@@ -1481,7 +1516,8 @@ def upsert_preparation_topic_status(
     Creates or updates a single topic status for the authenticated user without touching
     other topics, interview records, or profile fields.
     """
-    now_iso = datetime.utcnow().isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
     clean_track = _clean_optional_text(track_snapshot)
     clean_level = _clean_optional_text(level_snapshot)
 
@@ -1500,7 +1536,7 @@ def upsert_preparation_topic_status(
                 WHERE id = ? AND user_id = ?
             """, (status_val, clean_track, clean_level, now_iso, row_id, user_id))
         else:
-            row_id = f"prep_{user_id[:12]}_{topic_id[:48]}_{int(datetime.utcnow().timestamp() * 1000)}"
+            row_id = f"prep_{user_id[:12]}_{topic_id[:48]}_{int(now_dt.timestamp() * 1000)}"
             cursor.execute("""
                 INSERT INTO preparation_progress (id, user_id, topic_id, status, track_snapshot, level_snapshot, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
