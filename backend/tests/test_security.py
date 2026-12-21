@@ -744,3 +744,90 @@ def test_registration_defaults_to_candidate_and_blocks_mentor(client):
         assert res_blocked.status_code == 400, f"Role '{blocked_role}' must be rejected on public register"
         assert get_user_by_email(blocked_email) is None
 
+
+# ---------------------------------------------------------
+# 10. Post-Merge Login Integrity, Token Flow & Engine Compatibility
+# ---------------------------------------------------------
+def test_existing_account_login_and_init_db_idempotency(client):
+    import database as db
+
+    test_email = f"preserve_user_{int(time.time() * 1000)}@interviewiq.io"
+    raw_password = "ExistingUser#2026"
+    hashed = hash_password(raw_password)
+    created = create_user({
+        "id": f"usr_preserve_{int(time.time() * 1000)}",
+        "name": "Existing Preserved User",
+        "email": test_email,
+        "password_hash": hashed,
+        "role": "Candidate",
+        "verified": True,
+    })
+
+    try:
+        # Running idempotent schema initialization (like server restart / migration) must not delete or alter existing accounts
+        db.init_db()
+        before_login = get_user_by_email(test_email, include_credentials=True)
+        assert before_login is not None
+        assert before_login["password_hash"] == hashed
+
+        # Successful login returns JWT + compatible user shape
+        res_ok = client.post("/api/auth/login", json={
+            "email": f"  {test_email.upper()}  ",
+            "password": raw_password
+        })
+        assert res_ok.status_code == 200
+        body = res_ok.json()
+        assert body["success"] is True
+        assert body["token_type"] == "bearer"
+        assert body["access_token"]
+        assert body["user"]["id"] == created["id"]
+        assert "password_hash" not in body["user"]
+
+        # Protected endpoints accept issued token cleanly
+        headers = {"Authorization": f"Bearer {body['access_token']}"}
+        assert client.get("/api/auth/me", headers=headers).status_code == 200
+        assert client.get("/api/preparation", headers=headers).status_code == 200
+        assert client.get("/api/dashboard/analytics?range=all", headers=headers).status_code == 200
+
+        # Invalid/expired tokens and wrong password / unknown email rejected cleanly
+        expired_tok = create_access_token({"sub": created["id"]}, expires_delta=timedelta(minutes=-5))
+        assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {expired_tok}"}).status_code == 401
+        assert client.get("/api/auth/me", headers={"Authorization": "Bearer invalid.jwt.token"}).status_code == 401
+        assert client.post("/api/auth/login", json={"email": test_email, "password": "WrongPassword#1"}).status_code == 401
+        assert client.post("/api/auth/login", json={"email": "unknown_missing@interviewiq.io", "password": raw_password}).status_code == 401
+
+        # Password hash remains intact on disk
+        after_login = get_user_by_email(test_email, include_credentials=True)
+        assert after_login["password_hash"] == hashed
+    finally:
+        db.delete_user(created["id"])
+
+
+def test_sqlite_engine_login_and_preparation_compatibility():
+    import tempfile
+    import database as db
+    from main import login_user, LoginRequest
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_sqlite = os.path.join(tmpdir, "sqlite_compat.db")
+        orig_engine = db.ACTIVE_ENGINE
+        orig_mysql_engine = db._mysql_engine
+        orig_sqlite_path = db.SQLITE_PATH
+        try:
+            db.ACTIVE_ENGINE = "sqlite"
+            db._mysql_engine = None
+            db.SQLITE_PATH = tmp_sqlite
+
+            db.init_db()
+            # Pre-seeded SQLite candidate user can authenticate cleanly through login_user
+            res = login_user(LoginRequest(email="candidate@interviewiq.io", password="password123"))
+            assert res["success"] is True
+            assert res["access_token"]
+            assert res["user"]["email"] == "candidate@interviewiq.io"
+            prep_rows = db.get_preparation_progress(res["user"]["id"])
+            assert isinstance(prep_rows, list)
+        finally:
+            db.ACTIVE_ENGINE = orig_engine
+            db._mysql_engine = orig_mysql_engine
+            db.SQLITE_PATH = orig_sqlite_path
+
