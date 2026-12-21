@@ -222,6 +222,7 @@ export function renderMyPreparation(
   let mutationSeq = 0;
   let showPreservedOther = false;
   const collapsedCategories = new Set();
+  let hasInitializedCollapse = false;
   const filters = {
     search: '',
     status: 'all',
@@ -231,6 +232,10 @@ export function renderMyPreparation(
 
   function renderCategoriesHtml() {
     if (!preparation) return '';
+    if (!hasInitializedCollapse && preparation.categories?.length) {
+      hasInitializedCollapse = true;
+      preparation.categories.slice(1).forEach((c) => collapsedCategories.add(c.name));
+    }
     const { categories, totalVisibleTopics } = filterPreparationCategories(preparation.categories || [], filters);
     const hasActiveFilter = Boolean(
       filters.search.trim() ||
@@ -256,14 +261,47 @@ export function renderMyPreparation(
       `;
     }
 
+    const highPriorityPending = (preparation.topics || [])
+      .filter((t) => t.priority === 'High' && t.status !== 'completed')
+      .slice(0, 5);
+
     return `
+      ${!hasActiveFilter && highPriorityPending.length ? `
+        <section class="glass-card prep-priority-section" aria-label="High Priority Pending Topics">
+          <div class="prep-priority-header">
+            <h3>High-Priority Focus</h3>
+            <span class="badge badge-rose">${highPriorityPending.length} Pending</span>
+          </div>
+          <div class="prep-priority-list">
+            ${highPriorityPending.map((t) => `
+              <div class="prep-priority-row">
+                <div class="prep-priority-info">
+                  <strong>${escapeHtml(t.title)}</strong>
+                  <span class="prep-priority-reason">${escapeHtml(t.improvementReason || t.description || '')}</span>
+                </div>
+                <select
+                  class="input-select prep-status-select"
+                  data-topic-id="${escapeHtml(t.id)}"
+                  aria-label="Status for ${escapeHtml(t.title)}"
+                  ${savingTopicIds.has(t.id) ? 'disabled' : ''}
+                >
+                  <option value="not_started" ${t.status === 'not_started' ? 'selected' : ''}>Not Started</option>
+                  <option value="in_progress" ${t.status === 'in_progress' ? 'selected' : ''}>In Progress</option>
+                  <option value="completed" ${t.status === 'completed' ? 'selected' : ''}>Completed</option>
+                </select>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      ` : ''}
       <div class="prep-visible-meta">
         Showing <strong>${totalVisibleTopics}</strong> of <strong>${preparation.summary?.totalTopics ?? 0}</strong> personalized topics across <strong>${categories.length}</strong> ${categories.length === 1 ? 'category' : 'categories'}
       </div>
       <div class="prep-category-stack">
         ${categories.map((cat) => {
-          const isCollapsed = collapsedCategories.has(cat.name);
+          const isCollapsed = !hasActiveFilter && collapsedCategories.has(cat.name);
           const allCatTopics = (preparation.categories || []).find((c) => c.name === cat.name) || cat;
+          const catPct = allCatTopics.totalCount > 0 ? Math.round((allCatTopics.completedCount / allCatTopics.totalCount) * 100) : 0;
           return `
             <section class="glass-card prep-category-card" aria-label="${escapeHtml(cat.name)}">
               <button
@@ -277,6 +315,9 @@ export function renderMyPreparation(
                   <span class="prep-category-name">${escapeHtml(cat.name)}</span>
                 </div>
                 <div class="prep-category-right">
+                  <div class="prep-cat-progress-bar" aria-hidden="true">
+                    <div class="prep-cat-progress-fill" style="width: ${catPct}%;"></div>
+                  </div>
                   <span class="badge prep-category-count">${allCatTopics.completedCount} / ${allCatTopics.totalCount} Completed</span>
                 </div>
               </button>

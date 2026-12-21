@@ -5768,3 +5768,104 @@ body.logged-in-app #app.container {
   font-size: 0.9rem;
   color: var(--text-main);
 }
+
+/* ============================================================================
+   My Preparation — Compact Dashboard Redesign
+   ============================================================================ */
+.prep-priority-section {
+  padding: 1rem 1.25rem;
+  border-radius: var(--radius-md);
+  margin-bottom: 1rem;
+}
+
+.prep-priority-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.prep-priority-header h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.prep-priority-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.prep-priority-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  flex-wrap: wrap;
+}
+
+.prep-priority-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  flex: 1;
+  min-width: 200px;
+}
+
+.prep-priority-info strong {
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.prep-priority-reason {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.prep-cat-progress-bar {
+  width: 72px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.prep-cat-progress-fill {
+  height: 100%;
+  background: var(--primary, #14b8a6);
+  border-radius: 999px;
+}
+
+.prep-topic-card {
+  padding: 0.9rem 1.1rem;
+}
+
+/* ============================================================================
+   Student Dashboard — Compact Layout Polish
+   ============================================================================ */
+.dash-container {
+  padding: 1.25rem 1.75rem;
+  gap: 1rem;
+}
+
+.dash-hero-card,
+.dash-card {
+  padding: 1rem 1.25rem;
+}
+
+.dash-kpi-grid {
+  gap: 0.85rem;
+}
+
+.dash-kpi-card {
+  padding: 0.9rem 1.1rem;
+}
+
+.dash-recent-row {
+  padding: 0.55rem 0.75rem;
+}

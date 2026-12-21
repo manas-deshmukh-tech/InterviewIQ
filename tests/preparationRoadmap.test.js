@@ -336,7 +336,9 @@ test('InterviewIQ — My Preparation Navigation, Roadmap UI & Integrations', asy
     searchInput.value = '';
     await searchInput.dispatch('input', { target: searchInput });
 
-    // Trigger status update
+    // Trigger status update (expand second category which is collapsed by default)
+    const toggles = container.querySelectorAll('.prep-category-toggle');
+    if (toggles[1]) await toggles[1].dispatch('click');
     const statusSelect = container.querySelector('#prep-status-prog-python-core');
     statusSelect.value = 'completed';
     await statusSelect.dispatch('change', { target: statusSelect });
@@ -387,6 +389,10 @@ test('InterviewIQ — My Preparation Navigation, Roadmap UI & Integrations', asy
     await container.querySelector('#prep-preserved-toggle').dispatch('click');
     assert.equal(container.innerHTML.includes('Java OOP'), true);
 
+    // Expand Programming category via filter instead of double-rendering region
+    const catFilter = container.querySelector('#prep-filter-category');
+    catFilter.value = 'Programming';
+    await catFilter.dispatch('change', { target: catFilter });
     const statusSel = container.querySelector('#prep-status-prog-python-core');
     statusSel.value = 'completed';
     await statusSel.dispatch('change', { target: statusSel });
