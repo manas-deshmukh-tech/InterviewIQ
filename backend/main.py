@@ -2046,6 +2046,8 @@ def evaluate_interview_answer(
             parent_answer=req.parentAnswer,
         )
         if ai_eval:
+            if req.isFollowUp:
+                ai_eval["adaptiveFollowUpQuestion"] = None
             return {"success": True, "data": ai_eval}
     except Exception as e:
         print(f"[AI EVALUATION NOTICE] Falling back to Python NLP engine: {e}")
@@ -2065,6 +2067,8 @@ def evaluate_interview_answer(
             parent_question=req.parentQuestion,
             parent_answer=req.parentAnswer,
         )
+        if req.isFollowUp and isinstance(result, dict):
+            result["adaptiveFollowUpQuestion"] = None
         return {"success": True, "data": result}
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))

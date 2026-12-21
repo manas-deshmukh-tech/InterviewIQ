@@ -369,3 +369,144 @@ def test_bug01_topic_breakdown_avoids_followup_double_counting():
     # Standalone follow-up evidence is preserved
     assert breakdown["topics"]["Caching"]["questionCount"] == 1
     assert breakdown["topics"]["Caching"]["averageScore"] == 88.0
+
+
+def test_followup_suppresses_nested_followup_for_ai_and_offline_paths(isolated_client):
+    """
+    Ensures follow-up answers never return another adaptiveFollowUpQuestion,
+    even if the LLM ignores the prompt instruction and emits one.
+    """
+    _, headers = _auth_headers(isolated_client, "FollowUp Guard", "fuguard@example.com")
+
+    # 1. Mocked LLM erroneously returns an adaptiveFollowUpQuestion on a follow-up request
+    llm_followup_payload = {
+        "overallScore": 84,
+        "isOffTopic": False,
+        "rubric": {
+            "correctness": {"score": 86, "evaluation": "Good", "matchedKeywords": ["redis"], "missedKeywords": []},
+            "depth": {"score": 82, "evaluation": "Solid", "wordCount": 24},
+            "clarity": {"score": 85, "evaluation": "Clear"},
+            "examples": {"score": 80, "evaluation": "Relevant", "starPhasesDetected": ["Action"]},
+        },
+        "evidenceDossier": {"extractedQuotes": [], "quantitativeMetrics": [], "starCompletenessPct": 25},
+        "growthRecommendations": ["Mention eviction policy."],
+        "adaptiveFollowUpQuestion": "How would you handle cache eviction under burst traffic?",
+    }
+    mock_ai_res = ai_service.validate_and_sanitize_ai_evaluation(
+        parsed=dict(llm_followup_payload),
+        text="We use consistent hashing across Redis Cluster nodes.",
+        model="qwen2.5:1.5b",
+        provider="ollama",
+        is_follow_up=True,
+    )
+    assert mock_ai_res["adaptiveFollowUpQuestion"] is None
+
+    with patch.object(ai_service, "evaluate_answer_with_ai", return_value=dict(llm_followup_payload)):
+        api_res = isolated_client.post(
+            "/api/evaluate",
+            headers=headers,
+            json={
+                "question": "How would you shard Redis?",
+                "answer": "We use consistent hashing across Redis Cluster nodes with TTL jitter.",
+                "idealKeywords": ["consistent hashing", "redis"],
+                "isFollowUp": True,
+                "parentQuestion": "How do you use caching?",
+                "parentAnswer": "We added Redis caching.",
+            },
+        )
+    assert api_res.status_code == 200
+    assert api_res.json()["data"]["adaptiveFollowUpQuestion"] is None
+
+    # 2. Normal base answer (isFollowUp=False) still preserves adaptiveFollowUpQuestion from AI
+    with patch.object(ai_service, "evaluate_answer_with_ai", return_value=dict(llm_followup_payload)):
+        base_res = isolated_client.post(
+            "/api/evaluate",
+            headers=headers,
+            json={
+                "question": "How do you use caching?",
+                "answer": "We added Redis caching in front of PostgreSQL.",
+                "idealKeywords": ["redis", "cache"],
+                "isFollowUp": False,
+            },
+        )
+    assert base_res.status_code == 200
+    assert base_res.json()["data"]["adaptiveFollowUpQuestion"] == llm_followup_payload["adaptiveFollowUpQuestion"]
+
+    # 3. Offline fallback path also suppresses nested follow-up when isFollowUp=True
+    with patch.object(ai_service, "evaluate_answer_with_ai", return_value=None):
+        offline_res = isolated_client.post(
+            "/api/evaluate",
+            headers=headers,
+            json={
+                "question": "How would you shard Redis?",
+                "answer": "Consistent hashing across Redis Cluster nodes prevents hot shards and stampedes.",
+                "idealKeywords": ["consistent hashing", "redis"],
+                "isFollowUp": True,
+                "parentQuestion": "How do you use caching?",
+            },
+        )
+    assert offline_res.status_code == 200
+    assert offline_res.json()["data"]["adaptiveFollowUpQuestion"] is None
+
+
+def test_ai_system_prompt_preserves_full_instructions_for_base_and_followup():
+    """
+    Regression test ensuring conditional follow-up schema line never truncates
+    the system prompt for either is_follow_up=False or is_follow_up=True.
+    """
+    captured_prompts = {}
+
+    def _run_capture(is_follow_up):
+        fake_client = MagicMock()
+
+        def _fake_create(**kwargs):
+            captured_prompts[is_follow_up] = kwargs["messages"][0]["content"]
+            msg = MagicMock()
+            msg.content = (
+                '{"overallScore": 80, "isOffTopic": false, "rubric": {'
+                '"correctness": {"score": 80, "evaluation": "Good", "matchedKeywords": ["redis"], "missedKeywords": []},'
+                '"depth": {"score": 80, "evaluation": "Good", "wordCount": 20},'
+                '"clarity": {"score": 80, "evaluation": "Good"},'
+                '"examples": {"score": 80, "evaluation": "Good", "starPhasesDetected": ["Action"]}'
+                '}, "evidenceDossier": {"extractedQuotes": [], "quantitativeMetrics": [], "starCompletenessPct": 25},'
+                '"growthRecommendations": ["Tip"], "adaptiveFollowUpQuestion": "Follow-up?"}'
+            )
+            resp = MagicMock()
+            resp.choices = [MagicMock(message=msg)]
+            return resp
+
+        fake_client.chat.completions.create.side_effect = _fake_create
+
+        with (
+            patch.object(ai_service, "get_ai_config", return_value={"configured": True, "provider": "Ollama", "model": "qwen2.5:1.5b"}),
+            patch.object(ai_service, "get_ai_client", return_value=fake_client),
+        ):
+            return ai_service.evaluate_answer_with_ai(
+                question="How does Redis caching work?",
+                answer="Redis caches frequently read data in memory with TTL expiration to reduce DB load.",
+                ideal_keywords=["redis", "cache", "ttl"],
+                candidate_role="Backend Engineer",
+                experience_level="Mid Level",
+                is_follow_up=is_follow_up,
+                parent_question="Explain database performance tuning." if is_follow_up else None,
+            )
+
+    res_base = _run_capture(False)
+    res_followup = _run_capture(True)
+
+    for flag in (False, True):
+        prompt = captured_prompts[flag]
+        assert "You are a Senior Principal Interviewer and Technical Evaluator" in prompt
+        assert "Anti-Fluff & Contradiction Principles" in prompt
+        assert "Score four rubric dimensions (0 to 100)" in prompt
+        assert "Output ONLY valid JSON matching this exact schema" in prompt
+        assert '"overallScore": <integer 0-100>' in prompt
+        assert '"growthRecommendations"' in prompt
+        assert prompt.rstrip().endswith("}")
+
+    assert '"adaptiveFollowUpQuestion": "<insightful follow-up question digging deeper into their answer>"' in captured_prompts[False]
+    assert '"adaptiveFollowUpQuestion": null' in captured_prompts[True]
+    assert "7. This is a FOLLOW-UP question." in captured_prompts[True]
+    assert "7. This is a FOLLOW-UP question." not in captured_prompts[False]
+    assert res_base["adaptiveFollowUpQuestion"] == "Follow-up?"
+    assert res_followup["adaptiveFollowUpQuestion"] is None

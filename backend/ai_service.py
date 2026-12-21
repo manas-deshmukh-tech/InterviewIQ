@@ -268,7 +268,8 @@ def validate_and_sanitize_ai_evaluation(
     text: str,
     telemetry: Optional[Dict[str, Any]] = None,
     model: str = "gpt-4o-mini",
-    provider: str = "ollama"
+    provider: str = "ollama",
+    is_follow_up: bool = False
 ) -> Optional[Dict[str, Any]]:
     """
     Validates, sanitizes, and normalizes structured evaluation payloads from Ollama or OpenAI.
@@ -356,6 +357,8 @@ def validate_and_sanitize_ai_evaluation(
     # Normalize sanitized fields
     parsed["overallScore"] = overall_score
     parsed["isOffTopic"] = is_off_topic
+    if is_follow_up:
+        parsed["adaptiveFollowUpQuestion"] = None
     if provider.lower() == "ollama":
         parsed["modelEngine"] = f"Ollama {model} (Local On-Device)"
     else:
@@ -433,6 +436,11 @@ def evaluate_answer_with_ai(
         if is_follow_up
         else ""
     )
+    follow_up_schema_line = (
+        "  \"adaptiveFollowUpQuestion\": null\n"
+        if is_follow_up
+        else "  \"adaptiveFollowUpQuestion\": \"<insightful follow-up question digging deeper into their answer>\"\n"
+    )
     level_guidance = (
         "   - Calibrate Depth expectations strictly to experience level "
         f"('{level_label}'): expect foundational clarity for Entry/Fresher, practical system reasoning for Mid Level, and architectural trade-offs/failure-mode depth for Senior/Staff.\n"
@@ -481,7 +489,7 @@ def evaluate_answer_with_ai(
         "    \"starCompletenessPct\": <int 0-100>\n"
         "  },\n"
         "  \"growthRecommendations\": [\"<actionable tip 1>\", \"<actionable tip 2>\"],\n"
-        "  \"adaptiveFollowUpQuestion\": \"<insightful follow-up question digging deeper into their answer>\"\n"
+        f"{follow_up_schema_line}"
         "}"
     )
 
@@ -521,7 +529,8 @@ def evaluate_answer_with_ai(
             text=text,
             telemetry=telemetry,
             model=model,
-            provider=provider
+            provider=provider,
+            is_follow_up=is_follow_up
         )
         return sanitized
 
