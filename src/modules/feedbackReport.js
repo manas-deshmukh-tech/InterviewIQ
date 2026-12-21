@@ -148,7 +148,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               ` : ''}
               ${ans.category ? `
                 <span class="badge badge-cyan" style="font-size: 0.72rem;">
-                  ${ans.category}
+                  ${escapeHtml(ans.category)}
                 </span>
               ` : ''}
             </div>
@@ -170,7 +170,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           <label style="font-size: 0.74rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; letter-spacing: 0.04em;">
             Candidate Submitted Response
           </label>
-          <div style="margin-top: 0.4rem; padding: 0.85rem 1.1rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--radius-sm); font-size: 0.88rem; color: ${isUnattempted ? '#fda4af' : '#e2e8f0'}; line-height: 1.5; font-style: italic;">
+          <div class="iq-report-subcard iq-report-response-quote ${isUnattempted ? 'is-unattempted' : ''}" style="margin-top: 0.4rem; padding: 0.85rem 1.1rem;">
             ${isUnattempted 
               ? '⚠️ (No answer submitted / Unattempted)' 
               : `"${escapeHtml(ansText)}"`
@@ -196,97 +196,97 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem;">
               
               <!-- Pillar 1: Correctness (40%) -->
-              <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); padding: 1.1rem; border-radius: var(--radius-sm);">
+              <div class="iq-report-subcard" style="padding: 1.1rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
-                    <span style="font-size: 0.68rem; color: #38bdf8; text-transform: uppercase; font-weight: 700;">Pillar 1 (Weight 40%)</span>
+                    <span class="iq-report-pillar-tag is-correctness">Pillar 1 (Weight 40%)</span>
                     <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Technical Correctness</div>
                   </div>
-                  <div style="font-size: 1.3rem; font-weight: 800; color: #38bdf8; font-family: var(--font-mono);">
+                  <div class="iq-report-pillar-score is-correctness">
                     ${rubric?.correctness?.score ?? qMetrics.correctness ?? '—'}%
                   </div>
                 </div>
                 <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-                  ${rubric?.correctness?.benchmark || 'Human Benchmark: 82%'}
+                  ${escapeHtml(rubric?.correctness?.benchmark || 'Human Benchmark: 82%')}
                 </div>
                 <p style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.5rem;">
-                  ${rubric?.correctness?.explanation || 'Conceptual mastery evaluated against technical question rubric.'}
+                  ${escapeHtml(rubric?.correctness?.explanation || 'Conceptual mastery evaluated against technical question rubric.')}
                 </p>
                 ${rubric?.correctness?.evidence ? `
-                  <div style="background: rgba(56,189,248,0.08); border-left: 2px solid #38bdf8; padding: 0.35rem 0.55rem; font-size: 0.74rem; color: #7dd3fc;">
-                    ${rubric.correctness.evidence}
+                  <div class="iq-report-evidence-note is-correctness">
+                    ${escapeHtml(rubric.correctness.evidence)}
                   </div>
                 ` : ''}
               </div>
 
               <!-- Pillar 2: Depth (25%) -->
-              <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); padding: 1.1rem; border-radius: var(--radius-sm);">
+              <div class="iq-report-subcard" style="padding: 1.1rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
-                    <span style="font-size: 0.68rem; color: #c084fc; text-transform: uppercase; font-weight: 700;">Pillar 2 (Weight 25%)</span>
+                    <span class="iq-report-pillar-tag is-depth">Pillar 2 (Weight 25%)</span>
                     <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Engineering Depth</div>
                   </div>
-                  <div style="font-size: 1.3rem; font-weight: 800; color: #c084fc; font-family: var(--font-mono);">
+                  <div class="iq-report-pillar-score is-depth">
                     ${rubric?.depth?.score ?? qMetrics.depth ?? '—'}%
                   </div>
                 </div>
                 <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-                  ${rubric?.depth?.benchmark || 'Human Benchmark: 78%'}
+                  ${escapeHtml(rubric?.depth?.benchmark || 'Human Benchmark: 78%')}
                 </div>
                 <p style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.5rem;">
-                  ${rubric?.depth?.explanation || 'Architecture depth and runtime reasoning evaluated.'}
+                  ${escapeHtml(rubric?.depth?.explanation || 'Architecture depth and runtime reasoning evaluated.')}
                 </p>
                 ${rubric?.depth?.evidence ? `
-                  <div style="background: rgba(192,132,252,0.08); border-left: 2px solid #c084fc; padding: 0.35rem 0.55rem; font-size: 0.74rem; color: #e9d5ff;">
-                    ${rubric.depth.evidence}
+                  <div class="iq-report-evidence-note is-depth">
+                    ${escapeHtml(rubric.depth.evidence)}
                   </div>
                 ` : ''}
               </div>
 
               <!-- Pillar 3: Clarity (15%) -->
-              <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); padding: 1.1rem; border-radius: var(--radius-sm);">
+              <div class="iq-report-subcard" style="padding: 1.1rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
-                    <span style="font-size: 0.68rem; color: #34d399; text-transform: uppercase; font-weight: 700;">Pillar 3 (Weight 15%)</span>
+                    <span class="iq-report-pillar-tag is-clarity">Pillar 3 (Weight 15%)</span>
                     <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Articulation &amp; Clarity</div>
                   </div>
-                  <div style="font-size: 1.3rem; font-weight: 800; color: #34d399; font-family: var(--font-mono);">
+                  <div class="iq-report-pillar-score is-clarity">
                     ${rubric?.clarity?.score ?? qMetrics.clarity ?? '—'}%
                   </div>
                 </div>
                 <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-                  ${rubric?.clarity?.benchmark || 'Human Benchmark: 85%'}
+                  ${escapeHtml(rubric?.clarity?.benchmark || 'Human Benchmark: 85%')}
                 </div>
                 <p style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.5rem;">
-                  ${rubric?.clarity?.explanation || 'Delivery pacing, coherence, and filler word control evaluated.'}
+                  ${escapeHtml(rubric?.clarity?.explanation || 'Delivery pacing, coherence, and filler word control evaluated.')}
                 </p>
                 ${rubric?.clarity?.evidence ? `
-                  <div style="background: rgba(52,211,153,0.08); border-left: 2px solid #34d399; padding: 0.35rem 0.55rem; font-size: 0.74rem; color: #a7f3d0;">
-                    ${rubric.clarity.evidence}
+                  <div class="iq-report-evidence-note is-clarity">
+                    ${escapeHtml(rubric.clarity.evidence)}
                   </div>
                 ` : ''}
               </div>
 
               <!-- Pillar 4: Examples (20%) -->
-              <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); padding: 1.1rem; border-radius: var(--radius-sm);">
+              <div class="iq-report-subcard" style="padding: 1.1rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
-                    <span style="font-size: 0.68rem; color: #fbbf24; text-transform: uppercase; font-weight: 700;">Pillar 4 (Weight 20%)</span>
+                    <span class="iq-report-pillar-tag is-examples">Pillar 4 (Weight 20%)</span>
                     <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Examples &amp; Evidence</div>
                   </div>
-                  <div style="font-size: 1.3rem; font-weight: 800; color: #fbbf24; font-family: var(--font-mono);">
+                  <div class="iq-report-pillar-score is-examples">
                     ${rubric?.examples?.score ?? qMetrics.examples ?? '—'}%
                   </div>
                 </div>
                 <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-                  ${rubric?.examples?.benchmark || 'Human Benchmark: 75%'}
+                  ${escapeHtml(rubric?.examples?.benchmark || 'Human Benchmark: 75%')}
                 </div>
                 <p style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.5rem;">
-                  ${rubric?.examples?.explanation || 'Real-world project citations and empirical production metrics.'}
+                  ${escapeHtml(rubric?.examples?.explanation || 'Real-world project citations and empirical production metrics.')}
                 </p>
                 ${rubric?.examples?.evidence ? `
-                  <div style="background: rgba(251,191,36,0.08); border-left: 2px solid #fbbf24; padding: 0.35rem 0.55rem; font-size: 0.74rem; color: #fde68a;">
-                    ${rubric.examples.evidence}
+                  <div class="iq-report-evidence-note is-examples">
+                    ${escapeHtml(rubric.examples.evidence)}
                   </div>
                 ` : ''}
               </div>
@@ -297,7 +297,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
 
         <!-- Empirical Evidence Dossier & STAR Alignment -->
         ${isUnattempted ? '' : (hasEval && evaluation.evidenceDossier ? `
-          <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--radius-sm); padding: 1rem 1.25rem; margin-bottom: 1.2rem;">
+          <div class="iq-report-subcard" style="padding: 1rem 1.25rem; margin-bottom: 1.2rem;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; flex-wrap: wrap; gap: 0.5rem;">
               <span style="font-size: 0.76rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase;">
                 Empirical Evidence Extracted From Answer
@@ -311,7 +311,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               ${['Situation', 'Task', 'Action', 'Result'].map(phase => {
                 const detected = evaluation.evidenceDossier.starAlignment?.phasesDetected?.includes(phase);
                 return `
-                  <span class="badge" style="background: ${detected ? 'rgba(99,102,241,0.2)' : 'rgba(255,255,255,0.04)'}; color: ${detected ? 'var(--primary-light)' : 'var(--text-muted)'}; border: 1px solid ${detected ? 'var(--primary)' : 'rgba(255,255,255,0.08)'}; font-size: 0.7rem;">
+                  <span class="badge iq-report-star-pill ${detected ? 'is-detected' : ''}" style="font-size: 0.7rem;">
                     ${detected ? '✓' : '○'} ${phase}
                   </span>
                 `;
@@ -323,7 +323,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <label style="font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Verified Quotes:</label>
                 <div style="display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.25rem;">
                   ${evaluation.evidenceDossier.exactCandidateQuotes.map(q => `
-                    <div style="background: rgba(0,0,0,0.2); border-left: 2px solid var(--secondary); padding: 0.4rem 0.65rem; border-radius: 3px; font-size: 0.78rem; color: var(--text-secondary); font-style: italic;">
+                    <div class="iq-report-quote-excerpt">
                       "${escapeHtml(q)}"
                     </div>
                   `).join('')}
@@ -350,7 +350,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             </div>
             <div style="display: flex; flex-direction: column; gap: 0.5rem;">
               ${evaluation.coachingTips.map(tip => `
-                <div style="padding: 0.65rem 0.9rem; background: rgba(255,255,255,0.02); border-left: 3px solid var(--primary); border-radius: 3px; font-size: 0.8rem;">
+                <div class="iq-report-coaching-item">
                   <strong style="color: var(--text-main);">${escapeHtml(tip.type || 'Recommendation')}:</strong> <span style="color: var(--text-secondary);">${escapeHtml(tip.action || tip)}</span>
                 </div>
               `).join('')}
@@ -370,7 +370,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.8rem; flex-wrap: wrap; gap: 1rem;">
           <div>
             <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
-              <span class="badge" style="background: linear-gradient(135deg, rgba(99,102,241,0.25), rgba(2,132,199,0.25)); border: 1.5px solid var(--secondary); color: #fff; font-weight: 800; font-size: 0.78rem;">
+              <span class="badge iq-report-attempt-pill">
                 Attempt ${attemptNum} ${deltaFromA1 !== 0 ? (deltaFromA1 > 0 ? `(+${deltaFromA1}% from Attempt 1)` : `(${deltaFromA1}% from Attempt 1)`) : ''}
               </span>
               <span class="badge badge-emerald">InterviewIQ Verified Audit</span>
@@ -439,7 +439,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           </div>
 
           <!-- Quick Telemetry Snapshot -->
-          <div style="background: rgba(0,0,0,0.3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.15rem;">
+          <div class="iq-report-subcard" style="border-radius: var(--radius-md); padding: 1.15rem;">
             <span style="font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Delivery Telemetry</span>
             
             <div style="margin-top: 0.7rem; display: flex; flex-direction: column; gap: 0.5rem;">
@@ -483,7 +483,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           </div>
 
           <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.85rem; margin-bottom: 1rem;">
-            <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); padding: 0.8rem; border-radius: var(--radius-sm); text-align: center;">
+            <div class="iq-report-subcard iq-report-proctor-kpi">
               <div style="font-size: 1.2rem;">👔</div>
               <div style="font-size: 1.15rem; font-weight: 800; color: ${report.proctoring?.avgComposure !== null && report.proctoring?.avgComposure !== undefined ? '#10b981' : '#64748b'}; margin-top: 2px;">
                 ${report.proctoring?.avgComposure !== null && report.proctoring?.avgComposure !== undefined ? `${report.proctoring.avgComposure}%` : '—'}
@@ -491,7 +491,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               <div style="font-size: 0.7rem; color: var(--text-muted); font-weight: 600;">Overall Composure</div>
             </div>
 
-            <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); padding: 0.8rem; border-radius: var(--radius-sm); text-align: center;">
+            <div class="iq-report-subcard iq-report-proctor-kpi">
               <div style="font-size: 1.2rem;">✨</div>
               <div style="font-size: 1.15rem; font-weight: 800; color: ${report.proctoring?.breakdown?.confidentPct !== null && report.proctoring?.breakdown?.confidentPct !== undefined ? '#38bdf8' : '#64748b'}; margin-top: 2px;">
                 ${report.proctoring?.breakdown?.confidentPct !== null && report.proctoring?.breakdown?.confidentPct !== undefined ? `${report.proctoring.breakdown.confidentPct}%` : '—'}
@@ -499,7 +499,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               <div style="font-size: 0.7rem; color: var(--text-muted); font-weight: 600;">Steady &amp; Centered</div>
             </div>
 
-            <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); padding: 0.8rem; border-radius: var(--radius-sm); text-align: center;">
+            <div class="iq-report-subcard iq-report-proctor-kpi">
               <div style="font-size: 1.2rem;">⚡</div>
               <div style="font-size: 1.15rem; font-weight: 800; color: ${report.proctoring?.breakdown?.tensedPct !== null && report.proctoring?.breakdown?.tensedPct !== undefined ? (report.proctoring.breakdown.tensedPct > 35 ? '#f43f5e' : '#f59e0b') : '#64748b'}; margin-top: 2px;">
                 ${report.proctoring?.breakdown?.tensedPct !== null && report.proctoring?.breakdown?.tensedPct !== undefined ? `${report.proctoring.breakdown.tensedPct}%` : '—'}
@@ -507,7 +507,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               <div style="font-size: 0.7rem; color: var(--text-muted); font-weight: 600;">Movement / Shifts</div>
             </div>
 
-            <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); padding: 0.8rem; border-radius: var(--radius-sm); text-align: center;">
+            <div class="iq-report-subcard iq-report-proctor-kpi">
               <div style="font-size: 1.2rem;">👁️</div>
               <div style="font-size: 1.15rem; font-weight: 800; color: ${report.proctoring?.avgEyeContact !== null && report.proctoring?.avgEyeContact !== undefined ? '#a78bfa' : '#64748b'}; margin-top: 2px;">
                 ${report.proctoring?.avgEyeContact !== null && report.proctoring?.avgEyeContact !== undefined ? `${report.proctoring.avgEyeContact}%` : '—'}
@@ -516,7 +516,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             </div>
           </div>
 
-          <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); padding: 0.65rem 0.95rem; border-radius: var(--radius-sm); font-size: 0.74rem; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+          <div class="iq-report-proctor-note">
             <span>ℹ️ Visual proctoring evaluates physical stillness and camera alignment; it is displayed for candidate awareness and does not deduct from your content score.</span>
             <span style="font-family: var(--font-mono); font-size: 0.72rem;">${(report.proctoring?.absenceEventsCount ?? 0) === 0 ? '✓ 0 Absence Alerts' : `⚠️ ${report.proctoring.absenceEventsCount} Absence Alerts`}</span>
           </div>
@@ -530,27 +530,27 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
              CHRONOLOGICAL ATTEMPT PROGRESSION & COMPARISON
              ======================================================== -->
         ${progression ? `
-          <div class="glass-card" style="padding: 1.8rem; margin-bottom: 1.8rem; border-left: 4px solid ${progression.scenario === 'C' || progression.scenario === 'D' ? '#10b981' : (progression.scenario === 'B' ? '#ef4444' : '#f59e0b')}; background: linear-gradient(135deg, rgba(15,23,42,0.6) 0%, rgba(30,41,59,0.4) 100%);">
+          <div class="glass-card iq-report-progression-card" style="padding: 1.8rem; margin-bottom: 1.8rem; border-left: 4px solid ${progression.scenario === 'C' || progression.scenario === 'D' ? '#10b981' : (progression.scenario === 'B' ? '#ef4444' : '#f59e0b')};">
             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem;">
               <div>
                 <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
                   <span class="badge" style="background: rgba(99,102,241,0.2); border: 1px solid rgba(99,102,241,0.4); color: var(--text-main); font-weight: 800;">
                     Attempt ${attemptNum}
                   </span>
-                  <span class="badge" style="background: ${progression.scenario === 'C' ? 'rgba(16,185,129,0.2)' : 'rgba(56,189,248,0.2)'}; color: ${progression.scenario === 'C' ? '#34d399' : '#38bdf8'}; font-weight: 700;">
-                    Scenario ${progression.scenario}: ${progression.headline}
+                  <span class="badge" style="background: ${progression.scenario === 'C' ? 'rgba(16,185,129,0.2)' : 'rgba(56,189,248,0.2)'}; color: ${progression.scenario === 'C' ? '#10b981' : '#0284c7'}; font-weight: 700;">
+                    Scenario ${escapeHtml(progression.scenario)}: ${escapeHtml(progression.headline)}
                   </span>
                   ${isMultiAttempt && deltaFromA1 !== 0 ? `
-                    <span class="badge" style="background: ${deltaFromA1 > 0 ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color: ${deltaFromA1 > 0 ? '#34d399' : '#ef4444'}; font-weight: 800;">
+                    <span class="badge" style="background: ${deltaFromA1 > 0 ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color: ${deltaFromA1 > 0 ? '#10b981' : '#ef4444'}; font-weight: 800;">
                       ${deltaFromA1 > 0 ? `▲ +${deltaFromA1}%` : `▼ ${deltaFromA1}%`} vs Attempt 1 Baseline
                     </span>
                   ` : ''}
                 </div>
                 <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.4rem;">
-                  ${progression.headline}
+                  ${escapeHtml(progression.headline)}
                 </h3>
                 <p style="font-size: 0.9rem; color: var(--text-secondary); margin: 0; line-height: 1.5; max-width: 850px;">
-                  ${progression.actionMessage}
+                  ${escapeHtml(progression.actionMessage)}
                 </p>
               </div>
 
@@ -564,31 +564,31 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
 
             <!-- Side-by-Side Comparison if multi-attempt -->
             ${isMultiAttempt ? `
-              <div style="grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid rgba(255,255,255,0.08); display: grid;">
-                <div style="background: rgba(0,0,0,0.25); padding: 0.85rem 1.1rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
+              <div style="grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--border-subtle); display: grid;">
+                <div class="iq-report-subcard" style="padding: 0.85rem 1.1rem; border-radius: var(--radius-md);">
                   <div style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Score Progression</div>
                   <div style="display: flex; align-items: baseline; gap: 0.6rem; margin-top: 0.25rem;">
                     <span style="font-size: 1.4rem; font-weight: 800; color: var(--text-secondary);">Attempt 1: ${progression.a1Score}%</span>
                     <span style="font-size: 1.2rem; color: var(--text-muted);">→</span>
-                    <span style="font-size: 1.6rem; font-weight: 800; color: #34d399;">Attempt ${attemptNum}: ${report.overallScore}%</span>
+                    <span style="font-size: 1.6rem; font-weight: 800; color: #10b981;">Attempt ${attemptNum}: ${report.overallScore}%</span>
                   </div>
                 </div>
 
-                <div style="background: rgba(0,0,0,0.25); padding: 0.85rem 1.1rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
-                  <div style="font-size: 0.72rem; color: #34d399; text-transform: uppercase; font-weight: 700;">✓ Resolved Weaknesses</div>
+                <div class="iq-report-subcard" style="padding: 0.85rem 1.1rem; border-radius: var(--radius-md);">
+                  <div style="font-size: 0.72rem; color: #10b981; text-transform: uppercase; font-weight: 700;">✓ Resolved Weaknesses</div>
                   <div style="font-size: 0.85rem; color: var(--text-main); margin-top: 0.35rem; line-height: 1.4;">
                     ${(progression.resolvedWeaknesses && progression.resolvedWeaknesses.length > 0) 
-                      ? progression.resolvedWeaknesses.map(rw => `<span class="badge badge-emerald" style="margin: 2px;">✓ ${rw.topic} (+${rw.improvement}%)</span>`).join('') 
+                      ? progression.resolvedWeaknesses.map(rw => `<span class="badge badge-emerald" style="margin: 2px;">✓ ${escapeHtml(rw.topic)} (+${rw.improvement}%)</span>`).join('')
                       : '<span style="color: var(--text-muted);">None yet resolved</span>'}
                   </div>
                 </div>
 
-                <div style="background: rgba(0,0,0,0.25); padding: 0.85rem 1.1rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
+                <div class="iq-report-subcard" style="padding: 0.85rem 1.1rem; border-radius: var(--radius-md);">
                   <div style="font-size: 0.72rem; color: #f43f5e; text-transform: uppercase; font-weight: 700;">⚠️ Recurring Weaknesses</div>
                   <div style="font-size: 0.85rem; color: var(--text-main); margin-top: 0.35rem; line-height: 1.4;">
                     ${(progression.recurringWeaknesses && progression.recurringWeaknesses.length > 0)
-                      ? progression.recurringWeaknesses.map(rw => `<span class="badge" style="background: rgba(244,63,94,0.2); color: #f43f5e; border: 1px solid rgba(244,63,94,0.4); margin: 2px;">⚠️ ${rw.topic} (${rw.currentScore}%)</span>`).join('')
-                      : '<span style="color: #34d399;">Zero recurring gaps detected</span>'}
+                      ? progression.recurringWeaknesses.map(rw => `<span class="badge" style="background: rgba(244,63,94,0.2); color: #f43f5e; border: 1px solid rgba(244,63,94,0.4); margin: 2px;">⚠️ ${escapeHtml(rw.topic)} (${rw.currentScore}%)</span>`).join('')
+                      : '<span style="color: #10b981;">Zero recurring gaps detected</span>'}
                   </div>
                 </div>
               </div>
@@ -646,18 +646,18 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               const isProf = score >= 70 && score < 85;
               const col = isCrit ? '#ef4444' : (isFocus ? '#f59e0b' : (isProf ? '#38bdf8' : '#34d399'));
               return `
-                <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-left: 3px solid ${col}; border-radius: var(--radius-md); padding: 1.1rem;">
+                <div class="iq-report-subcard iq-report-topic-card" style="border-left: 3px solid ${col};">
                   <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; margin-bottom: 0.5rem;">
-                    <strong style="color: var(--text-main); font-size: 0.95rem;">${t.topic}</strong>
+                    <strong style="color: var(--text-main); font-size: 0.95rem;">${escapeHtml(t.topic)}</strong>
                     <span style="font-size: 1.15rem; font-weight: 800; color: ${col}; font-family: var(--font-mono);">${score}%</span>
                   </div>
                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
                     <span class="badge" style="background: ${col}22; color: ${col}; font-size: 0.68rem; font-weight: 700; border: 1px solid ${col}44;">
-                      ${t.band}
+                      ${escapeHtml(t.band)}
                     </span>
                     <span style="font-size: 0.72rem; color: var(--text-muted);">${t.questionCount || 1} question${(t.questionCount || 1) > 1 ? 's' : ''}</span>
                   </div>
-                  <div style="width: 100%; height: 6px; background: rgba(255,255,255,0.06); border-radius: 999px; overflow: hidden;">
+                  <div class="iq-report-progress-track">
                     <div style="width: ${score}%; height: 100%; background: ${col}; border-radius: 999px;"></div>
                   </div>
                 </div>
@@ -683,12 +683,12 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
 
             <div style="display: flex; flex-direction: column; gap: 1.15rem;">
               ${report.learningPlan.map(plan => `
-                <div style="background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--radius-md); padding: 1.35rem;">
+                <div class="iq-report-subcard iq-report-plan-card">
                   <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem;">
                     <div style="display: flex; align-items: center; gap: 0.6rem;">
-                      <h4 style="font-size: 1.05rem; font-weight: 700; color: var(--text-main); margin: 0;">${plan.topic}</h4>
-                      <span class="badge" style="background: ${plan.urgency.includes('High') ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)'}; color: ${plan.urgency.includes('High') ? '#ef4444' : '#f59e0b'}; border: 1px solid ${plan.urgency.includes('High') ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'}; font-size: 0.7rem; font-weight: 800;">
-                        ${plan.urgency}
+                      <h4 style="font-size: 1.05rem; font-weight: 700; color: var(--text-main); margin: 0;">${escapeHtml(plan.topic)}</h4>
+                      <span class="badge" style="background: ${String(plan.urgency || '').includes('High') ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)'}; color: ${String(plan.urgency || '').includes('High') ? '#ef4444' : '#f59e0b'}; border: 1px solid ${String(plan.urgency || '').includes('High') ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'}; font-size: 0.7rem; font-weight: 800;">
+                        ${escapeHtml(plan.urgency)}
                       </span>
                     </div>
                     <span style="font-family: var(--font-mono); font-size: 0.95rem; font-weight: 800; color: ${plan.currentScore < 50 ? '#ef4444' : '#f59e0b'};">
@@ -697,23 +697,23 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                   </div>
 
                   <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0 0 0.85rem; line-height: 1.45;">
-                    <strong style="color: #38bdf8;">Concept Focus:</strong> ${plan.conceptExplanation}
+                    <strong class="iq-report-concept-label">Concept Focus:</strong> ${escapeHtml(plan.conceptExplanation)}
                   </p>
 
                   <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                     <!-- Actionable Tasks -->
-                    <div style="background: rgba(255,255,255,0.02); padding: 0.85rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.04);">
-                      <div style="font-size: 0.72rem; text-transform: uppercase; font-weight: 700; color: #34d399; margin-bottom: 0.45rem;">Recommended Study Tasks</div>
+                    <div class="iq-report-plan-subbox">
+                      <div class="iq-report-subbox-title is-tasks">Recommended Study Tasks</div>
                       <ul style="margin: 0; padding-left: 1.2rem; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
-                        ${(plan.recommendedTasks || []).map(t => `<li style="margin-bottom: 0.35rem;">${t}</li>`).join('')}
+                        ${(plan.recommendedTasks || []).map(t => `<li style="margin-bottom: 0.35rem;">${escapeHtml(t)}</li>`).join('')}
                       </ul>
                     </div>
 
                     <!-- Targeted Practice Questions -->
-                    <div style="background: rgba(255,255,255,0.02); padding: 0.85rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.04);">
-                      <div style="font-size: 0.72rem; text-transform: uppercase; font-weight: 700; color: #38bdf8; margin-bottom: 0.45rem;">Follow-Up Practice Questions</div>
+                    <div class="iq-report-plan-subbox">
+                      <div class="iq-report-subbox-title is-practice">Follow-Up Practice Questions</div>
                       <ol style="margin: 0; padding-left: 1.2rem; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
-                        ${(plan.practiceQuestions || []).map(q => `<li style="margin-bottom: 0.35rem;">${q}</li>`).join('')}
+                        ${(plan.practiceQuestions || []).map(q => `<li style="margin-bottom: 0.35rem;">${escapeHtml(q)}</li>`).join('')}
                       </ol>
                     </div>
                   </div>
@@ -744,12 +744,12 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 const col = isUnatt ? '#ef4444' : (typeof s === 'number' ? getScoreColor(s) : '#94a3b8');
                 const isActive = selectedTab === idx;
                 return `
-                  <button type="button" class="btn btn-sm question-tab-btn" data-index="${idx}" style="background: ${isActive ? 'var(--primary)' : 'rgba(255,255,255,0.05)'}; color: ${isActive ? '#fff' : 'var(--text-secondary)'}; border: 1px solid ${isActive ? 'var(--primary)' : 'rgba(255,255,255,0.1)'}; font-weight: 700; font-size: 0.75rem; padding: 0.35rem 0.75rem;">
+                  <button type="button" class="btn btn-sm question-tab-btn iq-report-q-tab ${isActive ? 'is-active' : ''}" data-index="${idx}">
                     Q${idx + 1} <span style="color: ${isActive ? '#fff' : col}; margin-left: 2px;">(${scoreLabel})</span>
                   </button>
                 `;
               }).join('')}
-              <button type="button" class="btn btn-sm question-tab-btn" data-index="all" style="background: ${selectedTab === 'all' ? 'var(--secondary)' : 'rgba(255,255,255,0.05)'}; color: ${selectedTab === 'all' ? '#000' : 'var(--text-secondary)'}; border: 1px solid ${selectedTab === 'all' ? 'var(--secondary)' : 'rgba(255,255,255,0.1)'}; font-weight: 700; font-size: 0.75rem; padding: 0.35rem 0.75rem;">
+              <button type="button" class="btn btn-sm question-tab-btn iq-report-q-tab iq-report-q-tab-all ${selectedTab === 'all' ? 'is-active' : ''}" data-index="all">
                 View All (${answers.length})
               </button>
             </div>

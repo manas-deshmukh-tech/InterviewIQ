@@ -375,7 +375,7 @@ test('InterviewIQ — Collapsible Student Sidebar Behavior, Persistence & Stylin
       assert.equal(tooltips[i].getAttribute('role'), 'tooltip');
     }
 
-    const cssSrc = fs.readFileSync(path.resolve('src/styles/main.css'), 'utf8');
+    const cssSrc = fs.readFileSync(path.resolve('src/styles/main.css'), 'utf8').replace(/\r\n/g, '\n');
     // Collapsed geometry + z-index above header so tooltips are never clipped
     assert.ok(cssSrc.includes('.app-sidebar.is-collapsed'));
     assert.ok(cssSrc.includes('overflow: visible;'));
