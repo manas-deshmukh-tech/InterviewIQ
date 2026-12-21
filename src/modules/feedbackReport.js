@@ -1,10 +1,104 @@
 import confetti from 'canvas-confetti';
 import { escapeHtml } from './dashboardAnalytics.js';
+import { interviewStore } from './auth.js';
+import { resolveTargetInterviewRole } from './interviewSetup.js';
 import { getSessionScore } from './interviewGrouping.js';
 import { fetchInterviewFocusEvents, renderFocusMonitoringSectionHtml } from './focusMonitor.js';
 import { getAudioFileExtension } from './speechEngine.js';
 
-export function renderFeedbackReport(container, rawReport, onReturnHome, onRetakeInterview) {
+const RUBRIC_PRACTICE_MAP = {
+  correctness: {
+    pillarLabel: 'Technical Correctness',
+    practiceModuleIdx: 1,
+    practiceModuleLabel: 'Technical Problem Articulation',
+    prepSearch: 'Algorithms',
+    guidance: 'Practice breaking down core concepts, boundary cases, and runtime invariants aloud.'
+  },
+  depth: {
+    pillarLabel: 'Engineering Depth',
+    practiceModuleIdx: 2,
+    practiceModuleLabel: 'System Design & Scalability',
+    prepSearch: 'Architecture',
+    guidance: 'Drill internal mechanisms, scalability bottlenecks, and trade-offs.'
+  },
+  clarity: {
+    pillarLabel: 'Articulation & Clarity',
+    practiceModuleIdx: 3,
+    practiceModuleLabel: 'Verbal Delivery & Cadence',
+    prepSearch: 'Behavioral',
+    guidance: 'Open with a thesis statement, structure points sequentially, and trim filler words.'
+  },
+  examples: {
+    pillarLabel: 'Examples & Evidence',
+    practiceModuleIdx: 0,
+    practiceModuleLabel: 'STAR Behavioral Framework',
+    prepSearch: 'Projects',
+    guidance: 'Ground every explanation in concrete project ownership and measurable before/after results.'
+  }
+};
+
+/**
+ * Maps weak rubric pillars (< 70%) strictly from recorded metrics and attempted answers.
+ * Never fabricates recommendations when answers were unattempted or metrics are absent.
+ */
+export function mapWeakPillarToPractice(metrics = {}, answers = []) {
+  const list = Array.isArray(answers) ? answers : [];
+  const hasAttempted = list.length === 0 || list.some((a) => {
+    const txt = String(a?.answerText || a?.text || '').trim();
+    return txt.length > 0 && !txt.includes('Unattempted');
+  });
+  if (!hasAttempted || !metrics || typeof metrics !== 'object') return [];
+
+  const recs = [];
+  for (const [key, cfg] of Object.entries(RUBRIC_PRACTICE_MAP)) {
+    const val = metrics[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val < 70) {
+      recs.push({
+        pillarKey: key,
+        pillarLabel: cfg.pillarLabel,
+        score: Math.round(val),
+        practiceModuleIdx: cfg.practiceModuleIdx,
+        practiceModuleLabel: cfg.practiceModuleLabel,
+        prepSearch: cfg.prepSearch,
+        guidance: cfg.guidance
+      });
+    }
+  }
+  return recs.sort((a, b) => a.score - b.score);
+}
+
+/**
+ * Builds deterministic feedback-to-practice navigation targets for a weak interview topic.
+ */
+export function mapWeakTopicToPracticeAction(topicEntry = {}, report = {}) {
+  const topicName = String(topicEntry?.topic || '').trim();
+  const lower = topicName.toLowerCase();
+  let practiceModuleIdx = 1;
+  if (lower.includes('design') || lower.includes('scal') || lower.includes('cache') || lower.includes('database') || lower.includes('sql')) {
+    practiceModuleIdx = 2;
+  } else if (lower.includes('project') || lower.includes('star') || lower.includes('behavioral') || lower.includes('hr') || lower.includes('leader')) {
+    practiceModuleIdx = 0;
+  }
+  const resolvedRole = resolveTargetInterviewRole({
+    roleId: report?.roleId,
+    role: report?.role,
+    targetRole: report?.targetRole,
+    customRoleTitle: report?.customRoleTitle || report?.customRoleName,
+    category: report?.category
+  });
+  return {
+    topic: topicName,
+    prepSearch: topicName,
+    targetRoleId: resolvedRole.roleId,
+    targetRole: resolvedRole.roleTitle,
+    customRoleTitle: resolvedRole.customRoleTitle,
+    focusTopic: topicName,
+    targetLevel: report?.level || 'Mid Level',
+    practiceModuleIdx
+  };
+}
+
+export function renderFeedbackReport(container, rawReport, onReturnHome, onRetakeInterview, extraCallbacks = {}) {
   const nested = (rawReport && typeof rawReport.report === 'object') ? rawReport.report : {};
 
   // Resolve authentic overall score through authoritative hierarchy
@@ -98,6 +192,17 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
   // Tab state: number (0 to answers.length - 1) or 'all'
   let selectedTab = 0;
   let fetchedFocusData = null;
+  let syncState = {
+    syncPending: Boolean(report.syncPending),
+    syncStatus: report.syncStatus || (report.syncPermanentError ? 'permanent_error' : (report.syncPending ? 'failed' : 'saved')),
+    syncError: report.syncError || null,
+    syncPermanentError: Boolean(report.syncPermanentError)
+  };
+  let unsubscribeSync = null;
+  let prePrintTab = null;
+
+  const { onOpenPreparation, onOpenPracticeModule } = extraCallbacks || {};
+  const weakPillarRecs = mapWeakPillarToPractice(metrics, answers);
 
   function getScoreColor(score) {
     if (typeof score !== 'number') return '#94a3b8';
@@ -148,7 +253,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               ` : ''}
               ${ans.category ? `
                 <span class="badge badge-cyan" style="font-size: 0.72rem;">
-                  ${ans.category}
+                  ${escapeHtml(ans.category)}
                 </span>
               ` : ''}
             </div>
@@ -170,7 +275,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           <label style="font-size: 0.74rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; letter-spacing: 0.04em;">
             Candidate Submitted Response
           </label>
-          <div style="margin-top: 0.4rem; padding: 0.85rem 1.1rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--radius-sm); font-size: 0.88rem; color: ${isUnattempted ? '#fda4af' : '#e2e8f0'}; line-height: 1.5; font-style: italic;">
+          <div class="iq-report-subcard iq-report-response-quote ${isUnattempted ? 'is-unattempted' : ''}" style="margin-top: 0.4rem; padding: 0.85rem 1.1rem;">
             ${isUnattempted 
               ? '⚠️ (No answer submitted / Unattempted)' 
               : `"${escapeHtml(ansText)}"`
@@ -196,97 +301,97 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem;">
               
               <!-- Pillar 1: Correctness (40%) -->
-              <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); padding: 1.1rem; border-radius: var(--radius-sm);">
+              <div class="iq-report-subcard" style="padding: 1.1rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
-                    <span style="font-size: 0.68rem; color: #38bdf8; text-transform: uppercase; font-weight: 700;">Pillar 1 (Weight 40%)</span>
+                    <span class="iq-report-pillar-tag is-correctness">Pillar 1 (Weight 40%)</span>
                     <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Technical Correctness</div>
                   </div>
-                  <div style="font-size: 1.3rem; font-weight: 800; color: #38bdf8; font-family: var(--font-mono);">
+                  <div class="iq-report-pillar-score is-correctness">
                     ${rubric?.correctness?.score ?? qMetrics.correctness ?? '—'}%
                   </div>
                 </div>
                 <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-                  ${rubric?.correctness?.benchmark || 'Human Benchmark: 82%'}
+                  ${escapeHtml(rubric?.correctness?.benchmark || 'Human Benchmark: 82%')}
                 </div>
                 <p style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.5rem;">
-                  ${rubric?.correctness?.explanation || 'Conceptual mastery evaluated against technical question rubric.'}
+                  ${escapeHtml(rubric?.correctness?.explanation || 'Conceptual mastery evaluated against technical question rubric.')}
                 </p>
                 ${rubric?.correctness?.evidence ? `
-                  <div style="background: rgba(56,189,248,0.08); border-left: 2px solid #38bdf8; padding: 0.35rem 0.55rem; font-size: 0.74rem; color: #7dd3fc;">
-                    ${rubric.correctness.evidence}
+                  <div class="iq-report-evidence-note is-correctness">
+                    ${escapeHtml(rubric.correctness.evidence)}
                   </div>
                 ` : ''}
               </div>
 
               <!-- Pillar 2: Depth (25%) -->
-              <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); padding: 1.1rem; border-radius: var(--radius-sm);">
+              <div class="iq-report-subcard" style="padding: 1.1rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
-                    <span style="font-size: 0.68rem; color: #c084fc; text-transform: uppercase; font-weight: 700;">Pillar 2 (Weight 25%)</span>
+                    <span class="iq-report-pillar-tag is-depth">Pillar 2 (Weight 25%)</span>
                     <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Engineering Depth</div>
                   </div>
-                  <div style="font-size: 1.3rem; font-weight: 800; color: #c084fc; font-family: var(--font-mono);">
+                  <div class="iq-report-pillar-score is-depth">
                     ${rubric?.depth?.score ?? qMetrics.depth ?? '—'}%
                   </div>
                 </div>
                 <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-                  ${rubric?.depth?.benchmark || 'Human Benchmark: 78%'}
+                  ${escapeHtml(rubric?.depth?.benchmark || 'Human Benchmark: 78%')}
                 </div>
                 <p style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.5rem;">
-                  ${rubric?.depth?.explanation || 'Architecture depth and runtime reasoning evaluated.'}
+                  ${escapeHtml(rubric?.depth?.explanation || 'Architecture depth and runtime reasoning evaluated.')}
                 </p>
                 ${rubric?.depth?.evidence ? `
-                  <div style="background: rgba(192,132,252,0.08); border-left: 2px solid #c084fc; padding: 0.35rem 0.55rem; font-size: 0.74rem; color: #e9d5ff;">
-                    ${rubric.depth.evidence}
+                  <div class="iq-report-evidence-note is-depth">
+                    ${escapeHtml(rubric.depth.evidence)}
                   </div>
                 ` : ''}
               </div>
 
               <!-- Pillar 3: Clarity (15%) -->
-              <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); padding: 1.1rem; border-radius: var(--radius-sm);">
+              <div class="iq-report-subcard" style="padding: 1.1rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
-                    <span style="font-size: 0.68rem; color: #34d399; text-transform: uppercase; font-weight: 700;">Pillar 3 (Weight 15%)</span>
+                    <span class="iq-report-pillar-tag is-clarity">Pillar 3 (Weight 15%)</span>
                     <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Articulation &amp; Clarity</div>
                   </div>
-                  <div style="font-size: 1.3rem; font-weight: 800; color: #34d399; font-family: var(--font-mono);">
+                  <div class="iq-report-pillar-score is-clarity">
                     ${rubric?.clarity?.score ?? qMetrics.clarity ?? '—'}%
                   </div>
                 </div>
                 <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-                  ${rubric?.clarity?.benchmark || 'Human Benchmark: 85%'}
+                  ${escapeHtml(rubric?.clarity?.benchmark || 'Human Benchmark: 85%')}
                 </div>
                 <p style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.5rem;">
-                  ${rubric?.clarity?.explanation || 'Delivery pacing, coherence, and filler word control evaluated.'}
+                  ${escapeHtml(rubric?.clarity?.explanation || 'Delivery pacing, coherence, and filler word control evaluated.')}
                 </p>
                 ${rubric?.clarity?.evidence ? `
-                  <div style="background: rgba(52,211,153,0.08); border-left: 2px solid #34d399; padding: 0.35rem 0.55rem; font-size: 0.74rem; color: #a7f3d0;">
-                    ${rubric.clarity.evidence}
+                  <div class="iq-report-evidence-note is-clarity">
+                    ${escapeHtml(rubric.clarity.evidence)}
                   </div>
                 ` : ''}
               </div>
 
               <!-- Pillar 4: Examples (20%) -->
-              <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); padding: 1.1rem; border-radius: var(--radius-sm);">
+              <div class="iq-report-subcard" style="padding: 1.1rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                   <div>
-                    <span style="font-size: 0.68rem; color: #fbbf24; text-transform: uppercase; font-weight: 700;">Pillar 4 (Weight 20%)</span>
+                    <span class="iq-report-pillar-tag is-examples">Pillar 4 (Weight 20%)</span>
                     <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);">Examples &amp; Evidence</div>
                   </div>
-                  <div style="font-size: 1.3rem; font-weight: 800; color: #fbbf24; font-family: var(--font-mono);">
+                  <div class="iq-report-pillar-score is-examples">
                     ${rubric?.examples?.score ?? qMetrics.examples ?? '—'}%
                   </div>
                 </div>
                 <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 0.5rem;">
-                  ${rubric?.examples?.benchmark || 'Human Benchmark: 75%'}
+                  ${escapeHtml(rubric?.examples?.benchmark || 'Human Benchmark: 75%')}
                 </div>
                 <p style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.5rem;">
-                  ${rubric?.examples?.explanation || 'Real-world project citations and empirical production metrics.'}
+                  ${escapeHtml(rubric?.examples?.explanation || 'Real-world project citations and empirical production metrics.')}
                 </p>
                 ${rubric?.examples?.evidence ? `
-                  <div style="background: rgba(251,191,36,0.08); border-left: 2px solid #fbbf24; padding: 0.35rem 0.55rem; font-size: 0.74rem; color: #fde68a;">
-                    ${rubric.examples.evidence}
+                  <div class="iq-report-evidence-note is-examples">
+                    ${escapeHtml(rubric.examples.evidence)}
                   </div>
                 ` : ''}
               </div>
@@ -297,7 +402,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
 
         <!-- Empirical Evidence Dossier & STAR Alignment -->
         ${isUnattempted ? '' : (hasEval && evaluation.evidenceDossier ? `
-          <div style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--radius-sm); padding: 1rem 1.25rem; margin-bottom: 1.2rem;">
+          <div class="iq-report-subcard" style="padding: 1rem 1.25rem; margin-bottom: 1.2rem;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; flex-wrap: wrap; gap: 0.5rem;">
               <span style="font-size: 0.76rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase;">
                 Empirical Evidence Extracted From Answer
@@ -311,7 +416,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               ${['Situation', 'Task', 'Action', 'Result'].map(phase => {
                 const detected = evaluation.evidenceDossier.starAlignment?.phasesDetected?.includes(phase);
                 return `
-                  <span class="badge" style="background: ${detected ? 'rgba(99,102,241,0.2)' : 'rgba(255,255,255,0.04)'}; color: ${detected ? 'var(--primary-light)' : 'var(--text-muted)'}; border: 1px solid ${detected ? 'var(--primary)' : 'rgba(255,255,255,0.08)'}; font-size: 0.7rem;">
+                  <span class="badge iq-report-star-pill ${detected ? 'is-detected' : ''}" style="font-size: 0.7rem;">
                     ${detected ? '✓' : '○'} ${phase}
                   </span>
                 `;
@@ -323,7 +428,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <label style="font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Verified Quotes:</label>
                 <div style="display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.25rem;">
                   ${evaluation.evidenceDossier.exactCandidateQuotes.map(q => `
-                    <div style="background: rgba(0,0,0,0.2); border-left: 2px solid var(--secondary); padding: 0.4rem 0.65rem; border-radius: 3px; font-size: 0.78rem; color: var(--text-secondary); font-style: italic;">
+                    <div class="iq-report-quote-excerpt">
                       "${escapeHtml(q)}"
                     </div>
                   `).join('')}
@@ -350,7 +455,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             </div>
             <div style="display: flex; flex-direction: column; gap: 0.5rem;">
               ${evaluation.coachingTips.map(tip => `
-                <div style="padding: 0.65rem 0.9rem; background: rgba(255,255,255,0.02); border-left: 3px solid var(--primary); border-radius: 3px; font-size: 0.8rem;">
+                <div class="iq-report-coaching-item">
                   <strong style="color: var(--text-main);">${escapeHtml(tip.type || 'Recommendation')}:</strong> <span style="color: var(--text-secondary);">${escapeHtml(tip.action || tip)}</span>
                 </div>
               `).join('')}
@@ -369,13 +474,18 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
         <!-- Top Action Navigation -->
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.8rem; flex-wrap: wrap; gap: 1rem;">
           <div>
-            <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
-              <span class="badge" style="background: linear-gradient(135deg, rgba(99,102,241,0.25), rgba(2,132,199,0.25)); border: 1.5px solid var(--secondary); color: #fff; font-weight: 800; font-size: 0.78rem;">
+          <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
+              <span class="badge iq-report-attempt-pill">
                 Attempt ${attemptNum} ${deltaFromA1 !== 0 ? (deltaFromA1 > 0 ? `(+${deltaFromA1}% from Attempt 1)` : `(${deltaFromA1}% from Attempt 1)`) : ''}
               </span>
               <span class="badge badge-emerald">InterviewIQ Verified Audit</span>
               <span class="badge badge-purple">${escapeHtml(report.category || 'Technical')} Track</span>
               <span class="badge" style="background: rgba(255,255,255,0.08);">${escapeHtml(report.mode || 'Technical Practice')}</span>
+              ${Array.isArray(report.adaptiveDifficultyHistory) && report.adaptiveDifficultyHistory.length > 0 ? `
+                <span class="badge badge-cyan" title="${escapeHtml(report.adaptiveDifficultyHistory.map(h => `${h.fromLevel} -> ${h.toLevel} (${h.rollingAvg}%)`).join('; '))}">
+                  Adaptive Difficulty: ${escapeHtml(report.initialLevel || '')} → ${escapeHtml(report.finalLevel || report.level || '')}
+                </span>
+              ` : ''}
               ${answers[0]?.evaluation?.isPythonEngine ? `
                 <span class="badge" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
                   🐍 Python NLP Engine (FastAPI)
@@ -388,7 +498,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             </p>
           </div>
 
-          <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
+          <div class="iq-report-no-print" style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
             ${candidateAudioUrl ? `
               <button type="button" id="download-audio-btn" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px;">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -401,11 +511,28 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               </button>
             ` : '')}
 
+            <button type="button" id="print-report-btn" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px;">
+              🖨️ Print / Save PDF
+            </button>
+
             <button type="button" id="return-dashboard-btn" class="btn btn-primary">
               Return to Practice Dashboard
             </button>
           </div>
         </div>
+
+        ${syncState.syncStatus === 'saving' || syncState.syncStatus === 'retrying' ? `
+          <div id="feedback-save-status-banner" class="glass-card iq-report-save-banner is-pending iq-report-no-print" role="status" aria-live="polite">
+            <span>⏳ ${syncState.syncStatus === 'retrying' ? 'Retrying connection to save your interview report...' : 'Saving your evaluated interview session...'}</span>
+          </div>
+        ` : (syncState.syncStatus === 'failed' || syncState.syncStatus === 'permanent_error' ? `
+          <div id="feedback-save-status-banner" class="glass-card iq-report-save-banner is-error iq-report-no-print" role="alert">
+            <span>⚠️ ${escapeHtml(syncState.syncError || 'Could not sync interview session to server yet.')}</span>
+            ${!syncState.syncPermanentError ? `
+              <button type="button" id="retry-save-interview-btn" class="btn btn-secondary btn-sm">Retry Save</button>
+            ` : ''}
+          </div>
+        ` : '')}
 
         <!-- Hero Score & Standardized Scoring Summary -->
         <div class="glass-card" style="padding: 1.8rem; margin-bottom: 1.6rem; display: grid; grid-template-columns: 200px 1fr 270px; gap: 1.8rem; align-items: center;">
@@ -439,7 +566,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           </div>
 
           <!-- Quick Telemetry Snapshot -->
-          <div style="background: rgba(0,0,0,0.3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1.15rem;">
+          <div class="iq-report-subcard" style="border-radius: var(--radius-md); padding: 1.15rem;">
             <span style="font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Delivery Telemetry</span>
             
             <div style="margin-top: 0.7rem; display: flex; flex-direction: column; gap: 0.5rem;">
@@ -483,7 +610,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           </div>
 
           <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.85rem; margin-bottom: 1rem;">
-            <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); padding: 0.8rem; border-radius: var(--radius-sm); text-align: center;">
+            <div class="iq-report-subcard iq-report-proctor-kpi">
               <div style="font-size: 1.2rem;">👔</div>
               <div style="font-size: 1.15rem; font-weight: 800; color: ${report.proctoring?.avgComposure !== null && report.proctoring?.avgComposure !== undefined ? '#10b981' : '#64748b'}; margin-top: 2px;">
                 ${report.proctoring?.avgComposure !== null && report.proctoring?.avgComposure !== undefined ? `${report.proctoring.avgComposure}%` : '—'}
@@ -491,7 +618,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               <div style="font-size: 0.7rem; color: var(--text-muted); font-weight: 600;">Overall Composure</div>
             </div>
 
-            <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); padding: 0.8rem; border-radius: var(--radius-sm); text-align: center;">
+            <div class="iq-report-subcard iq-report-proctor-kpi">
               <div style="font-size: 1.2rem;">✨</div>
               <div style="font-size: 1.15rem; font-weight: 800; color: ${report.proctoring?.breakdown?.confidentPct !== null && report.proctoring?.breakdown?.confidentPct !== undefined ? '#38bdf8' : '#64748b'}; margin-top: 2px;">
                 ${report.proctoring?.breakdown?.confidentPct !== null && report.proctoring?.breakdown?.confidentPct !== undefined ? `${report.proctoring.breakdown.confidentPct}%` : '—'}
@@ -499,7 +626,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               <div style="font-size: 0.7rem; color: var(--text-muted); font-weight: 600;">Steady &amp; Centered</div>
             </div>
 
-            <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); padding: 0.8rem; border-radius: var(--radius-sm); text-align: center;">
+            <div class="iq-report-subcard iq-report-proctor-kpi">
               <div style="font-size: 1.2rem;">⚡</div>
               <div style="font-size: 1.15rem; font-weight: 800; color: ${report.proctoring?.breakdown?.tensedPct !== null && report.proctoring?.breakdown?.tensedPct !== undefined ? (report.proctoring.breakdown.tensedPct > 35 ? '#f43f5e' : '#f59e0b') : '#64748b'}; margin-top: 2px;">
                 ${report.proctoring?.breakdown?.tensedPct !== null && report.proctoring?.breakdown?.tensedPct !== undefined ? `${report.proctoring.breakdown.tensedPct}%` : '—'}
@@ -507,7 +634,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               <div style="font-size: 0.7rem; color: var(--text-muted); font-weight: 600;">Movement / Shifts</div>
             </div>
 
-            <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); padding: 0.8rem; border-radius: var(--radius-sm); text-align: center;">
+            <div class="iq-report-subcard iq-report-proctor-kpi">
               <div style="font-size: 1.2rem;">👁️</div>
               <div style="font-size: 1.15rem; font-weight: 800; color: ${report.proctoring?.avgEyeContact !== null && report.proctoring?.avgEyeContact !== undefined ? '#a78bfa' : '#64748b'}; margin-top: 2px;">
                 ${report.proctoring?.avgEyeContact !== null && report.proctoring?.avgEyeContact !== undefined ? `${report.proctoring.avgEyeContact}%` : '—'}
@@ -516,7 +643,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             </div>
           </div>
 
-          <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); padding: 0.65rem 0.95rem; border-radius: var(--radius-sm); font-size: 0.74rem; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+          <div class="iq-report-proctor-note">
             <span>ℹ️ Visual proctoring evaluates physical stillness and camera alignment; it is displayed for candidate awareness and does not deduct from your content score.</span>
             <span style="font-family: var(--font-mono); font-size: 0.72rem;">${(report.proctoring?.absenceEventsCount ?? 0) === 0 ? '✓ 0 Absence Alerts' : `⚠️ ${report.proctoring.absenceEventsCount} Absence Alerts`}</span>
           </div>
@@ -530,27 +657,27 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
              CHRONOLOGICAL ATTEMPT PROGRESSION & COMPARISON
              ======================================================== -->
         ${progression ? `
-          <div class="glass-card" style="padding: 1.8rem; margin-bottom: 1.8rem; border-left: 4px solid ${progression.scenario === 'C' || progression.scenario === 'D' ? '#10b981' : (progression.scenario === 'B' ? '#ef4444' : '#f59e0b')}; background: linear-gradient(135deg, rgba(15,23,42,0.6) 0%, rgba(30,41,59,0.4) 100%);">
+          <div class="glass-card iq-report-progression-card" style="padding: 1.8rem; margin-bottom: 1.8rem; border-left: 4px solid ${progression.scenario === 'C' || progression.scenario === 'D' ? '#10b981' : (progression.scenario === 'B' ? '#ef4444' : '#f59e0b')};">
             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem;">
               <div>
                 <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
                   <span class="badge" style="background: rgba(99,102,241,0.2); border: 1px solid rgba(99,102,241,0.4); color: var(--text-main); font-weight: 800;">
                     Attempt ${attemptNum}
                   </span>
-                  <span class="badge" style="background: ${progression.scenario === 'C' ? 'rgba(16,185,129,0.2)' : 'rgba(56,189,248,0.2)'}; color: ${progression.scenario === 'C' ? '#34d399' : '#38bdf8'}; font-weight: 700;">
-                    Scenario ${progression.scenario}: ${progression.headline}
+                  <span class="badge" style="background: ${progression.scenario === 'C' ? 'rgba(16,185,129,0.2)' : 'rgba(56,189,248,0.2)'}; color: ${progression.scenario === 'C' ? '#10b981' : '#0284c7'}; font-weight: 700;">
+                    Scenario ${escapeHtml(progression.scenario)}: ${escapeHtml(progression.headline)}
                   </span>
                   ${isMultiAttempt && deltaFromA1 !== 0 ? `
-                    <span class="badge" style="background: ${deltaFromA1 > 0 ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color: ${deltaFromA1 > 0 ? '#34d399' : '#ef4444'}; font-weight: 800;">
+                    <span class="badge" style="background: ${deltaFromA1 > 0 ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color: ${deltaFromA1 > 0 ? '#10b981' : '#ef4444'}; font-weight: 800;">
                       ${deltaFromA1 > 0 ? `▲ +${deltaFromA1}%` : `▼ ${deltaFromA1}%`} vs Attempt 1 Baseline
                     </span>
                   ` : ''}
                 </div>
                 <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.4rem;">
-                  ${progression.headline}
+                  ${escapeHtml(progression.headline)}
                 </h3>
                 <p style="font-size: 0.9rem; color: var(--text-secondary); margin: 0; line-height: 1.5; max-width: 850px;">
-                  ${progression.actionMessage}
+                  ${escapeHtml(progression.actionMessage)}
                 </p>
               </div>
 
@@ -564,31 +691,31 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
 
             <!-- Side-by-Side Comparison if multi-attempt -->
             ${isMultiAttempt ? `
-              <div style="grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid rgba(255,255,255,0.08); display: grid;">
-                <div style="background: rgba(0,0,0,0.25); padding: 0.85rem 1.1rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
+              <div style="grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--border-subtle); display: grid;">
+                <div class="iq-report-subcard" style="padding: 0.85rem 1.1rem; border-radius: var(--radius-md);">
                   <div style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Score Progression</div>
                   <div style="display: flex; align-items: baseline; gap: 0.6rem; margin-top: 0.25rem;">
                     <span style="font-size: 1.4rem; font-weight: 800; color: var(--text-secondary);">Attempt 1: ${progression.a1Score}%</span>
                     <span style="font-size: 1.2rem; color: var(--text-muted);">→</span>
-                    <span style="font-size: 1.6rem; font-weight: 800; color: #34d399;">Attempt ${attemptNum}: ${report.overallScore}%</span>
+                    <span style="font-size: 1.6rem; font-weight: 800; color: #10b981;">Attempt ${attemptNum}: ${report.overallScore}%</span>
                   </div>
                 </div>
 
-                <div style="background: rgba(0,0,0,0.25); padding: 0.85rem 1.1rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
-                  <div style="font-size: 0.72rem; color: #34d399; text-transform: uppercase; font-weight: 700;">✓ Resolved Weaknesses</div>
+                <div class="iq-report-subcard" style="padding: 0.85rem 1.1rem; border-radius: var(--radius-md);">
+                  <div style="font-size: 0.72rem; color: #10b981; text-transform: uppercase; font-weight: 700;">✓ Resolved Weaknesses</div>
                   <div style="font-size: 0.85rem; color: var(--text-main); margin-top: 0.35rem; line-height: 1.4;">
                     ${(progression.resolvedWeaknesses && progression.resolvedWeaknesses.length > 0) 
-                      ? progression.resolvedWeaknesses.map(rw => `<span class="badge badge-emerald" style="margin: 2px;">✓ ${rw.topic} (+${rw.improvement}%)</span>`).join('') 
+                      ? progression.resolvedWeaknesses.map(rw => `<span class="badge badge-emerald" style="margin: 2px;">✓ ${escapeHtml(rw.topic)} (+${rw.improvement}%)</span>`).join('')
                       : '<span style="color: var(--text-muted);">None yet resolved</span>'}
                   </div>
                 </div>
 
-                <div style="background: rgba(0,0,0,0.25); padding: 0.85rem 1.1rem; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.05);">
+                <div class="iq-report-subcard" style="padding: 0.85rem 1.1rem; border-radius: var(--radius-md);">
                   <div style="font-size: 0.72rem; color: #f43f5e; text-transform: uppercase; font-weight: 700;">⚠️ Recurring Weaknesses</div>
                   <div style="font-size: 0.85rem; color: var(--text-main); margin-top: 0.35rem; line-height: 1.4;">
                     ${(progression.recurringWeaknesses && progression.recurringWeaknesses.length > 0)
-                      ? progression.recurringWeaknesses.map(rw => `<span class="badge" style="background: rgba(244,63,94,0.2); color: #f43f5e; border: 1px solid rgba(244,63,94,0.4); margin: 2px;">⚠️ ${rw.topic} (${rw.currentScore}%)</span>`).join('')
-                      : '<span style="color: #34d399;">Zero recurring gaps detected</span>'}
+                      ? progression.recurringWeaknesses.map(rw => `<span class="badge" style="background: rgba(244,63,94,0.2); color: #f43f5e; border: 1px solid rgba(244,63,94,0.4); margin: 2px;">⚠️ ${escapeHtml(rw.topic)} (${rw.currentScore}%)</span>`).join('')
+                      : '<span style="color: #10b981;">Zero recurring gaps detected</span>'}
                   </div>
                 </div>
               </div>
@@ -645,26 +772,74 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
               const isFocus = score >= 50 && score < 70;
               const isProf = score >= 70 && score < 85;
               const col = isCrit ? '#ef4444' : (isFocus ? '#f59e0b' : (isProf ? '#38bdf8' : '#34d399'));
+              const cta = (isCrit || isFocus) ? mapWeakTopicToPracticeAction(t, report) : null;
               return `
-                <div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-left: 3px solid ${col}; border-radius: var(--radius-md); padding: 1.1rem;">
+                <div class="iq-report-subcard iq-report-topic-card" style="border-left: 3px solid ${col};">
                   <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; margin-bottom: 0.5rem;">
-                    <strong style="color: var(--text-main); font-size: 0.95rem;">${t.topic}</strong>
+                    <strong style="color: var(--text-main); font-size: 0.95rem;">${escapeHtml(t.topic)}</strong>
                     <span style="font-size: 1.15rem; font-weight: 800; color: ${col}; font-family: var(--font-mono);">${score}%</span>
                   </div>
                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
                     <span class="badge" style="background: ${col}22; color: ${col}; font-size: 0.68rem; font-weight: 700; border: 1px solid ${col}44;">
-                      ${t.band}
+                      ${escapeHtml(t.band)}
                     </span>
                     <span style="font-size: 0.72rem; color: var(--text-muted);">${t.questionCount || 1} question${(t.questionCount || 1) > 1 ? 's' : ''}</span>
                   </div>
-                  <div style="width: 100%; height: 6px; background: rgba(255,255,255,0.06); border-radius: 999px; overflow: hidden;">
+                  <div class="iq-report-progress-track">
                     <div style="width: ${score}%; height: 100%; background: ${col}; border-radius: 999px;"></div>
                   </div>
+                  ${cta ? `
+                    <div class="iq-report-topic-actions iq-report-no-print">
+                      <button type="button" class="btn btn-secondary btn-sm iq-report-open-prep-btn" data-prep-search="${escapeHtml(cta.prepSearch)}" data-prep-topic="${escapeHtml(cta.topic)}">
+                        Open Prep Topic
+                      </button>
+                      <button type="button" class="btn btn-primary btn-sm iq-report-targeted-practice-btn" data-role-id="${escapeHtml(cta.targetRoleId)}" data-role="${escapeHtml(cta.targetRole)}" data-custom-role="${escapeHtml(cta.customRoleTitle || '')}" data-focus-topic="${escapeHtml(cta.focusTopic)}" data-level="${escapeHtml(cta.targetLevel)}">
+                        Targeted Practice →
+                      </button>
+                    </div>
+                  ` : ''}
                 </div>
               `;
             }).join('')}
           </div>
         </div>
+
+        ${weakPillarRecs.length > 0 ? `
+          <div class="glass-card" id="rubric-practice-loop-card" style="padding: 1.8rem; margin-bottom: 1.8rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem;">
+              <div>
+                <h3 style="font-size: 1.2rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.2rem;">
+                  Targeted Rubric Practice Loop
+                </h3>
+                <p style="font-size: 0.84rem; color: var(--text-secondary); margin: 0;">
+                  Weak rubric dimensions from your evaluated answers mapped directly to drills and preparation topics.
+                </p>
+              </div>
+              <span class="badge badge-amber">${weakPillarRecs.length} Weak Dimension${weakPillarRecs.length > 1 ? 's' : ''}</span>
+            </div>
+            <div class="iq-report-pillar-loop-grid">
+              ${weakPillarRecs.map((rec) => `
+                <div class="iq-report-subcard iq-report-pillar-loop-card">
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.45rem;">
+                    <strong style="color: var(--text-main); font-size: 0.94rem;">${escapeHtml(rec.pillarLabel)}</strong>
+                    <span class="badge badge-rose" style="font-family: var(--font-mono);">${rec.score}%</span>
+                  </div>
+                  <p style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45; margin: 0 0 0.75rem;">
+                    ${escapeHtml(rec.guidance)}
+                  </p>
+                  <div class="iq-report-topic-actions iq-report-no-print">
+                    <button type="button" class="btn btn-primary btn-sm iq-report-open-drill-btn" data-practice-idx="${rec.practiceModuleIdx}">
+                      Drill: ${escapeHtml(rec.practiceModuleLabel)}
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm iq-report-open-prep-btn" data-prep-search="${escapeHtml(rec.prepSearch)}" data-prep-topic="${escapeHtml(rec.pillarLabel)}">
+                      Prep Roadmap
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
 
         <!-- ========================================================
              PERSONALIZED ADAPTIVE LEARNING PLAN
@@ -683,12 +858,12 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
 
             <div style="display: flex; flex-direction: column; gap: 1.15rem;">
               ${report.learningPlan.map(plan => `
-                <div style="background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.06); border-radius: var(--radius-md); padding: 1.35rem;">
+                <div class="iq-report-subcard iq-report-plan-card">
                   <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem;">
                     <div style="display: flex; align-items: center; gap: 0.6rem;">
-                      <h4 style="font-size: 1.05rem; font-weight: 700; color: var(--text-main); margin: 0;">${plan.topic}</h4>
-                      <span class="badge" style="background: ${plan.urgency.includes('High') ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)'}; color: ${plan.urgency.includes('High') ? '#ef4444' : '#f59e0b'}; border: 1px solid ${plan.urgency.includes('High') ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'}; font-size: 0.7rem; font-weight: 800;">
-                        ${plan.urgency}
+                      <h4 style="font-size: 1.05rem; font-weight: 700; color: var(--text-main); margin: 0;">${escapeHtml(plan.topic)}</h4>
+                      <span class="badge" style="background: ${String(plan.urgency || '').includes('High') ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)'}; color: ${String(plan.urgency || '').includes('High') ? '#ef4444' : '#f59e0b'}; border: 1px solid ${String(plan.urgency || '').includes('High') ? 'rgba(239,68,68,0.4)' : 'rgba(245,158,11,0.4)'}; font-size: 0.7rem; font-weight: 800;">
+                        ${escapeHtml(plan.urgency)}
                       </span>
                     </div>
                     <span style="font-family: var(--font-mono); font-size: 0.95rem; font-weight: 800; color: ${plan.currentScore < 50 ? '#ef4444' : '#f59e0b'};">
@@ -697,23 +872,23 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                   </div>
 
                   <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0 0 0.85rem; line-height: 1.45;">
-                    <strong style="color: #38bdf8;">Concept Focus:</strong> ${plan.conceptExplanation}
+                    <strong class="iq-report-concept-label">Concept Focus:</strong> ${escapeHtml(plan.conceptExplanation)}
                   </p>
 
                   <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                     <!-- Actionable Tasks -->
-                    <div style="background: rgba(255,255,255,0.02); padding: 0.85rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.04);">
-                      <div style="font-size: 0.72rem; text-transform: uppercase; font-weight: 700; color: #34d399; margin-bottom: 0.45rem;">Recommended Study Tasks</div>
+                    <div class="iq-report-plan-subbox">
+                      <div class="iq-report-subbox-title is-tasks">Recommended Study Tasks</div>
                       <ul style="margin: 0; padding-left: 1.2rem; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
-                        ${(plan.recommendedTasks || []).map(t => `<li style="margin-bottom: 0.35rem;">${t}</li>`).join('')}
+                        ${(plan.recommendedTasks || []).map(t => `<li style="margin-bottom: 0.35rem;">${escapeHtml(t)}</li>`).join('')}
                       </ul>
                     </div>
 
                     <!-- Targeted Practice Questions -->
-                    <div style="background: rgba(255,255,255,0.02); padding: 0.85rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.04);">
-                      <div style="font-size: 0.72rem; text-transform: uppercase; font-weight: 700; color: #38bdf8; margin-bottom: 0.45rem;">Follow-Up Practice Questions</div>
+                    <div class="iq-report-plan-subbox">
+                      <div class="iq-report-subbox-title is-practice">Follow-Up Practice Questions</div>
                       <ol style="margin: 0; padding-left: 1.2rem; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4;">
-                        ${(plan.practiceQuestions || []).map(q => `<li style="margin-bottom: 0.35rem;">${q}</li>`).join('')}
+                        ${(plan.practiceQuestions || []).map(q => `<li style="margin-bottom: 0.35rem;">${escapeHtml(q)}</li>`).join('')}
                       </ol>
                     </div>
                   </div>
@@ -736,7 +911,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             </div>
 
             <!-- Tab Switcher -->
-            <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;" id="question-tabs-container">
+            <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;" id="question-tabs-container" class="iq-report-no-print">
               ${answers.map((ans, idx) => {
                 const isUnatt = !ans.answerText || ans.answerText.trim() === '' || ans.answerText === '(No answer submitted / Unattempted)';
                 const s = isUnatt ? 0 : (ans.evaluation?.overallScore ?? null);
@@ -744,12 +919,12 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 const col = isUnatt ? '#ef4444' : (typeof s === 'number' ? getScoreColor(s) : '#94a3b8');
                 const isActive = selectedTab === idx;
                 return `
-                  <button type="button" class="btn btn-sm question-tab-btn" data-index="${idx}" style="background: ${isActive ? 'var(--primary)' : 'rgba(255,255,255,0.05)'}; color: ${isActive ? '#fff' : 'var(--text-secondary)'}; border: 1px solid ${isActive ? 'var(--primary)' : 'rgba(255,255,255,0.1)'}; font-weight: 700; font-size: 0.75rem; padding: 0.35rem 0.75rem;">
+                  <button type="button" class="btn btn-sm question-tab-btn iq-report-q-tab ${isActive ? 'is-active' : ''}" data-index="${idx}">
                     Q${idx + 1} <span style="color: ${isActive ? '#fff' : col}; margin-left: 2px;">(${scoreLabel})</span>
                   </button>
                 `;
               }).join('')}
-              <button type="button" class="btn btn-sm question-tab-btn" data-index="all" style="background: ${selectedTab === 'all' ? 'var(--secondary)' : 'rgba(255,255,255,0.05)'}; color: ${selectedTab === 'all' ? '#000' : 'var(--text-secondary)'}; border: 1px solid ${selectedTab === 'all' ? 'var(--secondary)' : 'rgba(255,255,255,0.1)'}; font-weight: 700; font-size: 0.75rem; padding: 0.35rem 0.75rem;">
+              <button type="button" class="btn btn-sm question-tab-btn iq-report-q-tab iq-report-q-tab-all ${selectedTab === 'all' ? 'is-active' : ''}" data-index="all">
                 View All (${answers.length})
               </button>
             </div>
@@ -784,12 +959,20 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
       retakeBtn.addEventListener('click', () => {
         revokeReportAudioUrls();
         if (onRetakeInterview) {
+          const resolvedRole = resolveTargetInterviewRole({
+            roleId: report.roleId,
+            role: report.role,
+            targetRole: report.targetRole,
+            customRoleTitle: report.customRoleTitle || report.customRoleName,
+            category: report.category
+          });
           onRetakeInterview({
             parentAttemptId: report.id,
             parent_attempt_id: report.id,
             attemptNumber: (report.attempt_number || report.attemptNumber || 1) + 1,
-            role: report.role || report.targetRole,
-            customRoleTitle: report.customRoleTitle || report.customRoleName || '',
+            roleId: resolvedRole.roleId,
+            role: resolvedRole.roleTitle,
+            customRoleTitle: resolvedRole.customRoleTitle,
             level: report.level,
             category: report.category,
             mode: report.mode,
@@ -824,6 +1007,82 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
       });
     }
 
+    const printBtn = container.querySelector('#print-report-btn');
+    if (printBtn) {
+      printBtn.addEventListener('click', () => {
+        onBeforePrint();
+        if (typeof window !== 'undefined' && typeof window.print === 'function') {
+          window.print();
+        }
+      });
+    }
+
+    const retrySaveBtn = container.querySelector('#retry-save-interview-btn');
+    if (retrySaveBtn) {
+      retrySaveBtn.addEventListener('click', async () => {
+        retrySaveBtn.disabled = true;
+        retrySaveBtn.textContent = 'Retrying...';
+        await interviewStore.retrySaveInterview(report.id);
+      });
+    }
+
+    container.querySelectorAll('.iq-report-open-prep-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        revokeReportAudioUrls();
+        const search = btn.getAttribute('data-prep-search') || '';
+        const topic = btn.getAttribute('data-prep-topic') || '';
+        if (typeof onOpenPreparation === 'function') {
+          onOpenPreparation({ topic, search });
+        } else if (onReturnHome) {
+          onReturnHome();
+        }
+      });
+    });
+
+    container.querySelectorAll('.iq-report-open-drill-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        revokeReportAudioUrls();
+        const modIdx = Number(btn.getAttribute('data-practice-idx') ?? 0);
+        if (typeof onOpenPracticeModule === 'function') {
+          onOpenPracticeModule(modIdx);
+        } else if (onReturnHome) {
+          onReturnHome();
+        }
+      });
+    });
+
+    container.querySelectorAll('.iq-report-targeted-practice-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        revokeReportAudioUrls();
+        const resolvedRole = resolveTargetInterviewRole({
+          roleId: btn.getAttribute('data-role-id') || report.roleId || '',
+          role: btn.getAttribute('data-role') || report.role || '',
+          targetRole: report.targetRole || '',
+          customRoleTitle: btn.getAttribute('data-custom-role') || report.customRoleTitle || '',
+          category: report.category || ''
+        });
+        const focusTopic = btn.getAttribute('data-focus-topic') || '';
+        const level = btn.getAttribute('data-level') || report.level || 'Mid Level';
+        if (onRetakeInterview) {
+          onRetakeInterview({
+            roleId: resolvedRole.roleId,
+            role: resolvedRole.roleTitle,
+            customRoleTitle: resolvedRole.customRoleTitle,
+            level,
+            category: report.category,
+            focusTopic,
+            targetTopic: focusTopic,
+            mode: 'practice',
+            timerMinutes: 15,
+            durationMinutes: 15,
+            persona: report.persona
+          });
+        } else if (onReturnHome) {
+          onReturnHome();
+        }
+      });
+    });
+
     const tabButtons = container.querySelectorAll('.question-tab-btn');
     tabButtons.forEach(btn => {
       btn.addEventListener('click', (e) => {
@@ -834,7 +1093,46 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
     });
   }
 
+  const onBeforePrint = () => {
+    if (selectedTab !== 'all' && answers.length > 1) {
+      if (prePrintTab === null) {
+        prePrintTab = selectedTab;
+      }
+      selectedTab = 'all';
+      render();
+    }
+  };
+
+  const onAfterPrint = () => {
+    if (prePrintTab !== null) {
+      selectedTab = prePrintTab;
+      prePrintTab = null;
+      render();
+    }
+  };
+
   render();
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+  }
+
+  if (report?.id && typeof interviewStore.subscribeSyncStatus === 'function') {
+    unsubscribeSync = interviewStore.subscribeSyncStatus((id, nextState) => {
+      if (String(id) !== String(report.id)) return;
+      syncState = {
+        syncPending: Boolean(nextState?.syncPending),
+        syncStatus: nextState?.syncStatus || 'saved',
+        syncError: nextState?.syncError || null,
+        syncPermanentError: Boolean(nextState?.syncPermanentError)
+      };
+      if (nextState?.interview && typeof nextState.interview === 'object') {
+        Object.assign(report, nextState.interview);
+      }
+      render();
+    });
+  }
 
   if (report?.id) {
     void fetchInterviewFocusEvents(report.id).then((res) => {
@@ -850,6 +1148,13 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
   }
 
   return {
-    cleanup: revokeReportAudioUrls
+    cleanup: () => {
+      revokeReportAudioUrls();
+      if (typeof unsubscribeSync === 'function') unsubscribeSync();
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('beforeprint', onBeforePrint);
+        window.removeEventListener('afterprint', onAfterPrint);
+      }
+    }
   };
 }

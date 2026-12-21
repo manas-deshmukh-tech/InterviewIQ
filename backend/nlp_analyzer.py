@@ -110,22 +110,44 @@ class NLPInterviewAnalyzer:
         delivery_telemetry: Optional[Dict[str, Any]] = None,
         candidate_role: Optional[str] = "Software Engineer",
         question_category: Optional[str] = "Technical",
-        experience_level: Optional[str] = "Mid Level"
+        experience_level: Optional[str] = "Mid Level",
+        is_follow_up: bool = False,
+        parent_question: Optional[str] = None,
+        parent_answer: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Runs comprehensive Data Science & NLP validation pipeline.
-        Recognizes synonyms, academic degrees, and self-introductions accurately.
+        Recognizes synonyms, academic degrees, self-introductions, experience-level rigor,
+        and conversational follow-up context accurately.
         """
         text = (answer or "").strip()
         if not text:
-            return self._empty_result()
+            return self._empty_result(is_follow_up=is_follow_up)
 
         words = text.split()
         word_count = len(words)
         sentences = [s.strip() for s in re.split(r"[.!?]+", text) if len(s.strip()) > 3]
 
         # 1. QUESTION RELEVANCE & TOPICAL ALIGNMENT WITH SYNONYM EXPANSION
-        relevance_data = self._calculate_relevance(text, question, ideal_answer, ideal_keywords or [])
+        # For follow-up questions, judge against the actual follow-up prompt while
+        # permitting technical carry-over terms from the parent question.
+        effective_keywords = list(ideal_keywords or [])
+        if is_follow_up and question:
+            follow_tokens = [
+                tok for tok in re.findall(r"\b[a-z]{4,}\b", question.lower())
+                if tok not in STOP_WORDS and tok not in {"would", "could", "should", "explain", "handle", "specifically", "about", "what", "which", "where"}
+            ]
+            for ft in follow_tokens:
+                if ft not in [k.lower() for k in effective_keywords]:
+                    effective_keywords.append(ft)
+
+        relevance_data = self._calculate_relevance(
+            text,
+            question,
+            ideal_answer,
+            effective_keywords,
+            parent_question=parent_question if is_follow_up else None,
+        )
         relevance_pct = relevance_data["relevance_pct"]
         is_off_topic = relevance_data["is_off_topic"]
         matched_keywords = relevance_data["matched_keywords"]
@@ -145,7 +167,8 @@ class NLPInterviewAnalyzer:
                 relevance_data=relevance_data,
                 pace_eval=pace_eval,
                 filler_eval=filler_eval,
-                word_count=word_count
+                word_count=word_count,
+                is_follow_up=is_follow_up,
             )
 
         # 4. STAR Framework Behavioral Classification
@@ -213,17 +236,26 @@ class NLPInterviewAnalyzer:
                 (relevance_pct * 0.65) + (kw_coverage_pct * 0.35),
                 25, 96
             ))
-            # Depth based on substantive word count, vocabulary richness, and sentence complexity
+            # Depth based on substantive word count, vocabulary richness, sentence complexity, and seniority calibration
+            level_lower = str(experience_level or "Mid Level").lower()
+            is_senior_tier = any(t in level_lower for t in ("senior", "staff", "lead", "principal", "architect"))
+            is_entry_tier = any(t in level_lower for t in ("entry", "fresher", "junior", "intern"))
+
             if word_count < 25:
-                # Brief response (e.g. 15-24 words) -> Fair foundational depth
-                depth_score = int(np.clip(28 + (word_count / 25.0) * 15, 25, 50))
+                # Brief response -> capped lower for Senior roles expecting deeper trade-off rationale
+                max_brief_depth = 44 if is_senior_tier else (54 if is_entry_tier else 50)
+                depth_score = int(np.clip(28 + (word_count / 25.0) * 15, 25, max_brief_depth))
             else:
+                depth_scale = 0.92 if is_senior_tier else (1.06 if is_entry_tier else 1.0)
                 raw_depth = (
                     min(word_count / 80.0, 1.0) * 45 +
                     (lexical_metrics["lexical_richness_score"] / 100.0) * 30 +
                     min(len(sentences) / 4.0, 1.0) * 25
-                )
+                ) * depth_scale
                 depth_score = int(np.clip(raw_depth, 35, 96))
+
+            if is_senior_tier and not re.search(r"\b(trade-off|tradeoff|latency|throughput|bottleneck|concurrency|complexity|memory|lock|scal|fail|cache|shard)\b", text, re.I):
+                depth_score = min(depth_score, 74)
 
             # Depth Gating: If correctness is poor, length does not equal depth (anti-rambling rule)
             if correctness_score < 40:
@@ -277,15 +309,19 @@ class NLPInterviewAnalyzer:
         elif is_keyword_soup:
             evidence_quotes = ["Keyword Soup Detected: Response lists isolated technical buzzwords without explanatory predicates or sentences."] + evidence_quotes
 
-        # Contextual adaptive follow-up question
-        if is_valid_intro:
+        # Contextual adaptive follow-up question (disabled when already evaluating a follow-up)
+        if is_follow_up:
+            adaptive_follow_up = None
+        elif is_valid_intro:
             adaptive_follow_up = "Could you tell me about a key technical project you built, the technologies used, and what your specific role was?"
         elif missed_keywords:
-            adaptive_follow_up = f"You touched on important principles. How would you handle {missed_keywords[0]} specifically in this design?"
-        elif examples_score < 50:
-            adaptive_follow_up = "Could you walk through a concrete real-world scenario or project where you applied this approach?"
+            anchor = matched_keywords[0] if matched_keywords else "your solution"
+            adaptive_follow_up = f"You mentioned {anchor}; how would you incorporate {missed_keywords[0]} specifically into that approach?"
         elif depth_score < 60:
-            adaptive_follow_up = "What happens under the hood or at the runtime/system level when that executes?"
+            anchor = matched_keywords[0] if matched_keywords else "this mechanism"
+            adaptive_follow_up = f"What happens internally with {anchor}, and what performance or failure trade-offs should you watch for?"
+        elif "Result" not in star_analysis["phases_detected"] or examples_score < 55:
+            adaptive_follow_up = "Could you walk through a concrete production case where you used this and what measurable outcome it achieved?"
         else:
             adaptive_follow_up = "How would you optimize or scale this architecture if traffic or concurrency increased by 50x?"
 
@@ -344,7 +380,8 @@ class NLPInterviewAnalyzer:
         candidate_text: str,
         question: str,
         ideal_answer: Optional[str],
-        ideal_keywords: List[str]
+        ideal_keywords: List[str],
+        parent_question: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Measures topical relevance using semantic synonyms, content overlap, and intro detection.
@@ -368,7 +405,8 @@ class NLPInterviewAnalyzer:
             syns = CONCEPT_SYNONYMS.get(kw.lower().strip(), set())
             synonym_tokens.update(syns)
 
-        ref_text = f"{question} {ideal_answer or ''} " + " ".join(ideal_keywords) + " " + " ".join(synonym_tokens)
+        parent_ctx = f" {parent_question}" if parent_question else ""
+        ref_text = f"{question}{parent_ctx} {ideal_answer or ''} " + " ".join(ideal_keywords) + " " + " ".join(synonym_tokens)
         ref_tokens = (set(re.findall(r"\b[a-z]{3,}\b", ref_text.lower())) | synonym_tokens) - STOP_WORDS
 
         # 1. Content Word Intersection
@@ -575,7 +613,8 @@ class NLPInterviewAnalyzer:
         relevance_data: Dict[str, Any],
         pace_eval: Dict[str, Any],
         filler_eval: Dict[str, Any],
-        word_count: int
+        word_count: int,
+        is_follow_up: bool = False,
     ) -> Dict[str, Any]:
         relevance_pct = relevance_data["relevance_pct"]
         penalty_score = min(10, int(relevance_pct * 0.5))
@@ -585,7 +624,7 @@ class NLPInterviewAnalyzer:
             "isBenchmarkCalibrated": True,
             "calibrationStandard": "20-Point Multi-Dimensional Rubric",
             "modelEngine": "Relevance Validator (Python)",
-            "adaptiveFollowUpQuestion": f"Let's refocus on the question: '{question}'. Could you explain your direct approach to this?",
+            "adaptiveFollowUpQuestion": None if is_follow_up else f"Let's refocus on the question: '{question}'. Could you explain your direct approach to this?",
             "rubric": {
                 "correctness": {
                     "score": penalty_score,
@@ -768,13 +807,13 @@ class NLPInterviewAnalyzer:
             tips.append("Strong response! Maintain this structured delivery and topical precision.")
         return tips
 
-    def _empty_result(self) -> Dict[str, Any]:
+    def _empty_result(self, is_follow_up: bool = False) -> Dict[str, Any]:
         return {
             "overallScore": 0,
             "isBenchmarkCalibrated": True,
             "calibrationStandard": "20-Point Multi-Dimensional Rubric",
             "modelEngine": "Python NLP Engine",
-            "adaptiveFollowUpQuestion": "Could you provide your perspective or technical experience on this question?",
+            "adaptiveFollowUpQuestion": None if is_follow_up else "Could you provide your perspective or technical experience on this question?",
             "rubric": {
                 "correctness": {"score": 0, "evaluation": "No audible or typed response submitted."},
                 "depth": {"score": 0, "evaluation": "Empty response."},

@@ -5,10 +5,24 @@ import { API_BASE, authState } from './auth.js';
 // Aligned with backend provider timeouts: Ollama default 25s, OpenAI default 15s, plus network overhead.
 export const EVALUATE_REQUEST_TIMEOUT_MS = 28000;
 
-export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTelemetry, baseline = null, demoSessionId = null, demoToken = null }) {
+export async function evaluateAnswerAsync({
+  questionObj,
+  answerText,
+  deliveryTelemetry,
+  baseline = null,
+  demoSessionId = null,
+  demoToken = null,
+  experienceLevel = null,
+  effectiveQuestionText = null,
+  isFollowUp = false,
+  parentQuestion = null,
+  parentAnswer = null
+}) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), EVALUATE_REQUEST_TIMEOUT_MS);
   let fallbackReason = null;
+  const resolvedQuestion = effectiveQuestionText || questionObj?.question || '';
+  const resolvedLevel = experienceLevel || questionObj?.level || 'Mid Level';
 
   try {
     const headers = { 'Content-Type': 'application/json' };
@@ -24,13 +38,17 @@ export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTel
       method: 'POST',
       headers,
       body: JSON.stringify({
-        question: questionObj?.question || '',
+        question: resolvedQuestion,
         answer: answerText || '',
-        idealAnswer: questionObj?.idealAnswer || questionObj?.rubric?.correctness || questionObj?.question || '',
+        idealAnswer: questionObj?.idealAnswer || questionObj?.rubric?.correctness || resolvedQuestion,
         idealKeywords: questionObj?.idealKeywords || [],
         deliveryTelemetry: deliveryTelemetry || {},
         candidateRole: questionObj?.role || 'Software Engineer',
-        questionCategory: questionObj?.category || 'Behavioral'
+        questionCategory: questionObj?.category || 'Behavioral',
+        experienceLevel: resolvedLevel,
+        isFollowUp: Boolean(isFollowUp),
+        parentQuestion: isFollowUp ? (parentQuestion || questionObj?.question || null) : null,
+        parentAnswer: isFollowUp && parentAnswer ? String(parentAnswer).slice(0, 600) : null
       }),
       signal: controller.signal
     });
@@ -116,14 +134,32 @@ export async function evaluateAnswerAsync({ questionObj, answerText, deliveryTel
     clearTimeout(timeoutId);
   }
 
-  const fallback = evaluateAnswer({ questionObj, answerText, deliveryTelemetry, baseline });
+  const fallback = evaluateAnswer({
+    questionObj,
+    answerText,
+    deliveryTelemetry,
+    baseline,
+    experienceLevel: resolvedLevel,
+    effectiveQuestionText: resolvedQuestion,
+    isFollowUp,
+    parentQuestion
+  });
   fallback.engine = 'Client Heuristic Engine';
   fallback.isPythonEngine = false;
   fallback.fallbackReason = fallbackReason;
   return fallback;
 }
 
-export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}, baseline = null }) {
+export function evaluateAnswer({
+  questionObj,
+  answerText,
+  deliveryTelemetry = {},
+  baseline = null,
+  experienceLevel = null,
+  effectiveQuestionText = null,
+  isFollowUp = false,
+  parentQuestion = null
+}) {
   const telemetry = {
     avgPaceWpm: null,
     responseDelaySec: null,
@@ -246,10 +282,19 @@ export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}
   });
 
   // 2. Correctness & Conceptual Alignment
-  const idealKeywords = questionObj.idealKeywords || [];
+  const baseIdealKeywords = Array.isArray(questionObj?.idealKeywords) ? questionObj.idealKeywords : [];
+  const activeQText = effectiveQuestionText || questionObj?.question || '';
+  const followUpTerms = isFollowUp
+    ? (activeQText.toLowerCase().match(/\b[a-z]{4,}\b/g) || []).filter(
+        (tok) => !['would', 'could', 'should', 'explain', 'handle', 'specifically', 'about', 'what', 'which', 'where', 'your', 'this', 'that'].includes(tok)
+      )
+    : [];
+  const idealKeywords = isFollowUp && followUpTerms.length > 0
+    ? [...new Set([...followUpTerms.slice(0, 5), ...baseIdealKeywords])]
+    : baseIdealKeywords;
   let matchedKeywords = [];
 
-  const qLower = (questionObj?.question || '').toLowerCase();
+  const qLower = activeQText.toLowerCase();
   const isIntroQuestion = /tell me about yourself|introduce yourself|who are you|walk me through your background/i.test(qLower);
   const hasIntroIndicators = /(?:my name is|i am|myself|i graduated|completed my|degree|bachelor|bca|mca|btech|master|college|student)/i.test(lower);
   // Credit intro question when candidate identifies their background
@@ -334,8 +379,13 @@ export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}
     ? (matchedKeywords.length / idealKeywords.length)
     : (isValidIntro ? 0.45 : 0.7);
 
-  // Strict Topical Relevance Check: If candidate matched zero keywords and not an intro, flag as off-topic
-  const isOffTopic = !isValidIntro && idealKeywords.length > 0 && matchedKeywords.length === 0;
+  const parentCtxTerms = (isFollowUp && parentQuestion)
+    ? (String(parentQuestion).toLowerCase().match(/\b[a-z]{4,}\b/g) || [])
+    : [];
+  const parentOverlap = parentCtxTerms.some((t) => lower.includes(t));
+
+  // Strict Topical Relevance Check: If candidate matched zero keywords (and no follow-up parent continuation) and not an intro, flag as off-topic
+  const isOffTopic = !isValidIntro && idealKeywords.length > 0 && matchedKeywords.length === 0 && !(isFollowUp && parentOverlap);
 
   // 4-Pillar Introduction Evaluation
   let introPillars = { p1: 0, p2: 0, p3: 0, p4: 0, completed: 0 };
@@ -403,7 +453,11 @@ export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}
       examplesScore = Math.min(95, Math.max(80, 80 + introPillars.p3));
     }
   } else {
-    // Standard answer scoring
+    // Standard answer scoring calibrated softly by seniority tier
+    const lvlLower = String(experienceLevel || questionObj?.level || 'Mid Level').toLowerCase();
+    const isSeniorTier = /(senior|staff|lead|principal|architect)/i.test(lvlLower);
+    const isEntryTier = /(entry|fresher|junior|intern)/i.test(lvlLower);
+
     if (wordCount < 10) {
       correctness = 20;
     } else {
@@ -411,9 +465,11 @@ export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}
     }
 
     if (wordCount < 25) {
-      depth = Math.min(50, Math.max(25, Math.round(28 + (wordCount / 25) * 15)));
+      const cap = isSeniorTier ? 44 : (isEntryTier ? 54 : 50);
+      depth = Math.min(cap, Math.max(25, Math.round(28 + (wordCount / 25) * 15)));
     } else if (wordCount > 90 || matchedDepthTerms.length >= 3) {
-      depth = Math.min(96, Math.round(72 + (matchedDepthTerms.length * 5) + keywordRatio * 15));
+      const boost = isSeniorTier ? -4 : (isEntryTier ? 4 : 0);
+      depth = Math.min(96, Math.max(40, Math.round(72 + (matchedDepthTerms.length * 5) + keywordRatio * 15 + boost)));
     } else {
       depth = Math.min(88, Math.round(55 + (wordCount / 90) * 28));
     }
@@ -539,16 +595,22 @@ export function evaluateAnswer({ questionObj, answerText, deliveryTelemetry = {}
     }
   };
 
-  // Contextual adaptive follow-up question
-  let adaptiveFollowUpQuestion = questionObj?.followUp || null;
-  if (isValidIntro) {
-    adaptiveFollowUpQuestion = "Can you describe a key technical project you built and the architectural challenges you faced?";
-  } else if (evidenceDossier.missedLandmarks && evidenceDossier.missedLandmarks.length > 0) {
-    adaptiveFollowUpQuestion = `How would you handle ${evidenceDossier.missedLandmarks[0]} in this architecture?`;
-  } else if (examplesScore < 60) {
-    adaptiveFollowUpQuestion = "Could you walk through a concrete production incident or metric where you applied this?";
-  } else {
-    adaptiveFollowUpQuestion = "How would you scale or safeguard this implementation under 100x traffic load?";
+  // Contextual adaptive follow-up question (disabled when evaluating a follow-up answer)
+  let adaptiveFollowUpQuestion = null;
+  if (!isFollowUp) {
+    adaptiveFollowUpQuestion = questionObj?.followUp || null;
+    if (isValidIntro) {
+      adaptiveFollowUpQuestion = "Can you describe a key technical project you built and the architectural challenges you faced?";
+    } else if (evidenceDossier.missedLandmarks && evidenceDossier.missedLandmarks.length > 0) {
+      const anchor = matchedKeywords[0] ? `building on ${matchedKeywords[0]}, ` : '';
+      adaptiveFollowUpQuestion = `How would you handle ${evidenceDossier.missedLandmarks[0]} here (${anchor}or explain its failure trade-offs)?`;
+    } else if (depth < 60) {
+      adaptiveFollowUpQuestion = "What internal runtime mechanics or edge-case constraints drive that behavior?";
+    } else if (examplesScore < 60) {
+      adaptiveFollowUpQuestion = "Could you walk through a concrete production incident or metric where you applied this?";
+    } else {
+      adaptiveFollowUpQuestion = "How would you scale or safeguard this implementation under 100x traffic load?";
+    }
   }
 
   return {
@@ -721,4 +783,159 @@ function generateCoachingTips({ correctness, depth, clarity, examplesScore, deli
   }
 
   return tips;
+}
+
+export const SUPPORTED_DIFFICULTY_LEVELS = [
+  'Fresher / Entry',
+  'Mid Level',
+  'Senior',
+  'Staff / Architect'
+];
+
+export function normalizeDifficultyTier(rawLevel) {
+  const cleaned = String(rawLevel || '').trim().toLowerCase();
+  if (!cleaned) return 'Mid Level';
+  if (cleaned.includes('fresher') || cleaned.includes('entry') || cleaned.includes('junior') || cleaned.includes('intern')) {
+    return 'Fresher / Entry';
+  }
+  if (cleaned.includes('staff') || cleaned.includes('principal') || cleaned.includes('architect')) {
+    return 'Staff / Architect';
+  }
+  if (cleaned.includes('senior') || cleaned.includes('lead')) {
+    return 'Senior';
+  }
+  return 'Mid Level';
+}
+
+/**
+ * Evaluates running base-question performance to decide whether to step interview difficulty
+ * up or down by at most one supported tier. Never reacts to a single answer or insufficient data.
+ */
+export function evaluateAdaptiveDifficulty({
+  currentLevel = 'Mid Level',
+  baseAnswers = [],
+  minSampleSize = 2,
+  lastAdjustedAtCount = 0
+} = {}) {
+  const normCurrent = normalizeDifficultyTier(currentLevel);
+  const currentIdx = SUPPORTED_DIFFICULTY_LEVELS.indexOf(normCurrent);
+  const safeMin = Math.max(2, Number(minSampleSize) || 2);
+
+  const valid = (Array.isArray(baseAnswers) ? baseAnswers : []).filter((a) => {
+    if (!a || a.isFollowUp) return false;
+    const txt = String(a.answerText || '').trim();
+    if (!txt || txt.includes('Unattempted')) return false;
+    const score = a?.evaluation?.overallScore;
+    return typeof score === 'number' && Number.isFinite(score);
+  });
+
+  if (valid.length < safeMin) {
+    return {
+      adjusted: false,
+      direction: 'steady',
+      previousLevel: normCurrent,
+      nextLevel: normCurrent,
+      sampleSize: valid.length,
+      rollingAvg: valid.length > 0 ? Math.round(valid.reduce((s, a) => s + a.evaluation.overallScore, 0) / valid.length) : null,
+      reason: `Need at least ${safeMin} evaluated base responses before adjusting difficulty.`
+    };
+  }
+
+  // Require at least 2 answers since last difficulty transition to avoid ping-pong oscillation
+  if (lastAdjustedAtCount > 0 && (valid.length - lastAdjustedAtCount) < 2) {
+    const rollingAvg = Math.round(valid.reduce((s, a) => s + a.evaluation.overallScore, 0) / valid.length);
+    return {
+      adjusted: false,
+      direction: 'steady',
+      previousLevel: normCurrent,
+      nextLevel: normCurrent,
+      sampleSize: valid.length,
+      rollingAvg,
+      reason: 'Stabilizing at current difficulty tier before considering another shift.'
+    };
+  }
+
+  const scores = valid.map((a) => Number(a.evaluation.overallScore));
+  const rollingAvg = Math.round(scores.reduce((s, n) => s + n, 0) / scores.length);
+  const recentScores = scores.slice(-2);
+  const recentAvg = Math.round(recentScores.reduce((s, n) => s + n, 0) / recentScores.length);
+  const latestScore = scores[scores.length - 1];
+
+  if (rollingAvg >= 82 && recentAvg >= 82 && latestScore >= 75 && currentIdx < SUPPORTED_DIFFICULTY_LEVELS.length - 1) {
+    const nextLevel = SUPPORTED_DIFFICULTY_LEVELS[currentIdx + 1];
+    return {
+      adjusted: true,
+      direction: 'up',
+      previousLevel: normCurrent,
+      nextLevel,
+      sampleSize: valid.length,
+      rollingAvg,
+      reason: `Consistently strong content performance (${rollingAvg}% average across ${valid.length} base responses); stepped difficulty up to ${nextLevel}.`
+    };
+  }
+
+  if (rollingAvg < 50 && recentAvg < 55 && latestScore < 55 && currentIdx > 0) {
+    const nextLevel = SUPPORTED_DIFFICULTY_LEVELS[currentIdx - 1];
+    return {
+      adjusted: true,
+      direction: 'down',
+      previousLevel: normCurrent,
+      nextLevel,
+      sampleSize: valid.length,
+      rollingAvg,
+      reason: `Running content performance (${rollingAvg}% average across ${valid.length} base responses) is below 50%; stepped difficulty down to ${nextLevel}.`
+    };
+  }
+
+  return {
+    adjusted: false,
+    direction: 'steady',
+    previousLevel: normCurrent,
+    nextLevel: normCurrent,
+    sampleSize: valid.length,
+    rollingAvg,
+    reason: 'Running performance fits current difficulty tier.'
+  };
+}
+
+/**
+ * Selects an unseen question from poolQuestions matching targetLevel to adapt the upcoming
+ * slot without altering total question count or duplicating already queued/asked prompts.
+ */
+export function selectNextAdaptiveQuestion({
+  remainingQuestions = [],
+  poolQuestions = [],
+  targetLevel = 'Mid Level',
+  askedQuestions = []
+} = {}) {
+  const normTarget = normalizeDifficultyTier(targetLevel);
+  const currentSlot = Array.isArray(remainingQuestions) && remainingQuestions.length > 0 ? remainingQuestions[0] : null;
+  if (!currentSlot) {
+    return { swapped: false, question: null, targetLevel: normTarget };
+  }
+
+  const usedIds = new Set();
+  const usedTexts = new Set();
+  for (const q of [...(askedQuestions || []), ...(remainingQuestions || [])]) {
+    if (!q) continue;
+    const id = q.id || q.questionId;
+    if (id) usedIds.add(String(id));
+    const txt = String(q.question || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (txt) usedTexts.add(txt);
+  }
+
+  const candidate = (Array.isArray(poolQuestions) ? poolQuestions : []).find((pq) => {
+    if (!pq || !pq.question) return false;
+    if (normalizeDifficultyTier(pq.level) !== normTarget) return false;
+    const pid = pq.id || pq.questionId;
+    if (pid && usedIds.has(String(pid))) return false;
+    const ptxt = String(pq.question).trim().toLowerCase().replace(/\s+/g, ' ');
+    if (ptxt && usedTexts.has(ptxt)) return false;
+    return true;
+  });
+
+  if (candidate) {
+    return { swapped: true, question: candidate, targetLevel: normTarget };
+  }
+  return { swapped: false, question: currentSlot, targetLevel: normTarget };
 }

@@ -1202,10 +1202,85 @@ def compute_recommended_next(topics: List[Dict[str, Any]]) -> Optional[Dict[str,
     return None
 
 
+PILLAR_PRACTICE_MAPPING: Dict[str, Dict[str, Any]] = {
+    "correctness": {
+        "pillarLabel": "Technical Correctness",
+        "practiceModuleIdx": 1,
+        "practiceModuleLabel": PRACTICE_MODULES[1],
+        "categories": ["Programming", "Core Engineering Concepts", "Fundamentals"],
+        "guidance": "Review core definitions, edge cases, and explain algorithms aloud using structured step-by-step reasoning.",
+    },
+    "depth": {
+        "pillarLabel": "Engineering Depth",
+        "practiceModuleIdx": 2,
+        "practiceModuleLabel": PRACTICE_MODULES[2],
+        "categories": ["Core Engineering Concepts", "Databases", "Technical Interview Preparation"],
+        "guidance": "Drill runtime internals, scalability trade-offs, bottlenecks, and failure-mode mitigations.",
+    },
+    "clarity": {
+        "pillarLabel": "Articulation & Clarity",
+        "practiceModuleIdx": 3,
+        "practiceModuleLabel": PRACTICE_MODULES[3],
+        "categories": ["Technical Interview Preparation", "HR and Behavioral Preparation"],
+        "guidance": "Lead with a direct thesis sentence, keep answers structured, and replace filler pauses with clean transitions.",
+    },
+    "examples": {
+        "pillarLabel": "Examples & Evidence",
+        "practiceModuleIdx": 0,
+        "practiceModuleLabel": PRACTICE_MODULES[0],
+        "categories": ["Projects and Practical Skills", "HR and Behavioral Preparation"],
+        "guidance": "Anchor claims in concrete project ownership, STAR structure, and measurable before/after outcomes.",
+    },
+}
+
+
+def map_rubric_pillar_to_practice(
+    pillar_key: str,
+    score: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Maps a weak or specified rubric dimension to actionable Practice & Learn and roadmap guidance."""
+    norm_key = str(pillar_key or "").strip().lower()
+    mapping = PILLAR_PRACTICE_MAPPING.get(norm_key)
+    if not mapping:
+        return None
+    return {
+        "pillarKey": norm_key,
+        "pillarLabel": mapping["pillarLabel"],
+        "score": round(float(score), 1) if isinstance(score, (int, float)) else None,
+        "practiceModuleIdx": mapping["practiceModuleIdx"],
+        "practiceModuleLabel": mapping["practiceModuleLabel"],
+        "recommendedCategories": list(mapping["categories"]),
+        "guidance": mapping["guidance"],
+    }
+
+
+def map_topic_to_roadmap_topics(
+    weak_topic: str,
+    roadmap_topics: List[Dict[str, Any]],
+    limit: int = 3,
+) -> List[Dict[str, Any]]:
+    """Matches an interview weakness topic to relevant roadmap topics using normalized keyword overlap."""
+    cleaned = str(weak_topic or "").strip().lower()
+    if not cleaned or not roadmap_topics:
+        return []
+    tokens = {tok for tok in re.findall(r"[a-z0-9]{3,}", cleaned) if tok not in {"and", "the", "for", "with"}}
+    if not tokens:
+        return []
+
+    scored = []
+    for topic in roadmap_topics:
+        hay = f"{topic.get('title', '')} {topic.get('category', '')} {topic.get('description', '')}".lower()
+        hits = sum(1 for tok in tokens if tok in hay)
+        if hits > 0:
+            scored.append((hits, topic))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [item[1] for item in scored[:max(1, int(limit or 3))]]
+
+
 def _analyze_interview_history(
     interviews: Optional[List[Dict[str, Any]]],
 ) -> Dict[str, Any]:
-    """Summarizes completed non-demo interviews for safe roadmap personalization."""
+    """Summarizes completed non-demo interviews (topics & rubric pillars) for safe roadmap personalization."""
     completed = []
     for iv in interviews or []:
         if not isinstance(iv, dict):
@@ -1213,23 +1288,66 @@ def _analyze_interview_history(
         if iv.get("is_demo") or iv.get("interview_mode") == "demo":
             continue
         score = iv.get("overall_score")
+        if not isinstance(score, (int, float)):
+            score = iv.get("overallScore")
         if isinstance(score, (int, float)):
             completed.append(iv)
 
     if not completed:
-        return {"completedCount": 0, "averageScore": None, "personalized": False, "weakKeywords": set(), "isWeakOverall": False, "isStrong": False}
+        return {
+            "completedCount": 0,
+            "averageScore": None,
+            "personalized": False,
+            "weakKeywords": set(),
+            "weakTopicScores": {},
+            "weakPillarCategories": set(),
+            "isWeakOverall": False,
+            "isStrong": False,
+        }
 
-    avg_score = round(sum(float(iv["overall_score"]) for iv in completed) / len(completed), 1)
+    avg_score = round(sum(float(iv.get("overall_score") if iv.get("overall_score") is not None else iv.get("overallScore")) for iv in completed) / len(completed), 1)
     weak_keywords = set()
+    weak_topic_scores: Dict[str, float] = {}
+    weak_pillar_categories = set()
+
     for iv in completed:
-        if float(iv["overall_score"]) < 70:
+        report = iv.get("report") if isinstance(iv.get("report"), dict) else {}
+        inv_score = float(iv.get("overall_score") if iv.get("overall_score") is not None else (iv.get("overallScore") or 0))
+        if inv_score < 70:
             role_text = str(iv.get("role") or "").lower()
             if role_text:
                 weak_keywords.update(w for w in role_text.split() if len(w) > 3)
-            for wk in iv.get("weaknesses") or []:
+
+        for wk in (iv.get("weaknesses") or report.get("weaknesses") or []):
+            if isinstance(wk, dict):
+                tname = str(wk.get("topic") or "").strip()
+                tscore = wk.get("averageScore")
+                if tname:
+                    weak_keywords.update(w for w in re.findall(r"[a-z0-9]{3,}", tname.lower()))
+                    if isinstance(tscore, (int, float)):
+                        weak_topic_scores[tname.lower()] = min(weak_topic_scores.get(tname.lower(), 100.0), float(tscore))
+            elif wk:
                 weak_keywords.update(w for w in str(wk).lower().split() if len(w) > 3)
 
-    is_weak_overall = avg_score < 70 or (len(completed) >= 2 and sum(1 for iv in completed if float(iv["overall_score"]) < 70) >= 2)
+        topic_scores = iv.get("topicScores") or report.get("topicScores") or {}
+        if isinstance(topic_scores, dict):
+            for tname, tscore in topic_scores.items():
+                if isinstance(tscore, (int, float)) and float(tscore) < 70:
+                    cleaned_t = str(tname or "").strip().lower()
+                    if cleaned_t:
+                        weak_keywords.update(w for w in re.findall(r"[a-z0-9]{3,}", cleaned_t))
+                        weak_topic_scores[cleaned_t] = min(weak_topic_scores.get(cleaned_t, 100.0), float(tscore))
+
+        metrics = iv.get("metrics") or report.get("metrics") or {}
+        if isinstance(metrics, dict):
+            for pkey in PILLAR_PRACTICE_MAPPING:
+                pval = metrics.get(pkey)
+                if isinstance(pval, (int, float)) and float(pval) < 70:
+                    mapped = map_rubric_pillar_to_practice(pkey, pval)
+                    if mapped:
+                        weak_pillar_categories.update(mapped["recommendedCategories"])
+
+    is_weak_overall = avg_score < 70 or (len(completed) >= 2 and sum(1 for iv in completed if float(iv.get("overall_score") if iv.get("overall_score") is not None else iv.get("overallScore")) < 70) >= 2)
     is_strong_overall = len(completed) >= 2 and avg_score >= 80
 
     return {
@@ -1237,6 +1355,8 @@ def _analyze_interview_history(
         "averageScore": avg_score,
         "personalized": True,
         "weakKeywords": weak_keywords,
+        "weakTopicScores": weak_topic_scores,
+        "weakPillarCategories": weak_pillar_categories,
         "isWeakOverall": is_weak_overall,
         "isStrong": is_strong_overall,
     }
@@ -1312,11 +1432,24 @@ def build_preparation_roadmap(
         if history_signals["personalized"] and formatted["status"] != "completed":
             topic_text = f"{formatted.get('title', '')} {formatted.get('category', '')}".lower()
             keyword_hit = any(kw in topic_text for kw in history_signals["weakKeywords"])
-            if history_signals["isWeakOverall"] or keyword_hit:
+            matched_topic_score = None
+            for wt_name, wt_score in history_signals.get("weakTopicScores", {}).items():
+                wt_tokens = [tok for tok in re.findall(r"[a-z0-9]{3,}", wt_name) if tok not in {"and", "the", "for", "with"}]
+                if wt_tokens and any(tok in topic_text for tok in wt_tokens):
+                    matched_topic_score = wt_score
+                    break
+            pillar_hit = formatted.get("category") in history_signals.get("weakPillarCategories", set())
+            if matched_topic_score is not None:
                 formatted["priority"] = "High"
                 formatted["performanceSignal"] = "weakness"
                 formatted["improvementReason"] = (
-                    f"Prioritized based on your recent interview average ({history_signals['averageScore']}%)."
+                    f"Targeted from your interview topic breakdown ({round(matched_topic_score)}% score)."
+                )
+            elif history_signals["isWeakOverall"] or keyword_hit or pillar_hit:
+                formatted["priority"] = "High"
+                formatted["performanceSignal"] = "weakness"
+                formatted["improvementReason"] = (
+                    f"Prioritized based on your recent interview performance ({history_signals['averageScore']}% average)."
                 )
             elif history_signals["isStrong"] and any(
                 kw in formatted["category"].lower() for kw in ("technical", "behavioral", "communication")

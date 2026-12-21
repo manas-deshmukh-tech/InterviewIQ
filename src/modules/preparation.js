@@ -208,6 +208,7 @@ export function renderMyPreparation(
     onOpenPracticeModule,
     onStartInterviewWithConfig,
     onEditProfile,
+    initialSearch = '',
     apiBase = API_BASE,
     fetchImpl = globalThis.fetch,
   } = {}
@@ -224,7 +225,7 @@ export function renderMyPreparation(
   const collapsedCategories = new Set();
   let hasInitializedCollapse = false;
   const filters = {
-    search: '',
+    search: String(initialSearch || ''),
     status: 'all',
     priority: 'all',
     category: 'all',

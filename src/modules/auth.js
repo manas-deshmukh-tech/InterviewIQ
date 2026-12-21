@@ -610,11 +610,111 @@ export const authState = {
 };
 
 const pendingSavePromises = new Set();
+const inFlightSaveById = new Map();
+const pendingSavePayloads = new Map();
+const saveSyncListeners = new Set();
+
+export function classifyInterviewSaveError({ status = null, error = null, detail = '' } = {}) {
+  const numStatus = typeof status === 'number' && Number.isFinite(status) ? status : null;
+  if (numStatus === 401) {
+    return {
+      isPermanent: true,
+      code: 'auth_required',
+      message: detail || 'Your session expired (401). Please sign in again before saving.'
+    };
+  }
+  if (numStatus === 403) {
+    return {
+      isPermanent: true,
+      code: 'forbidden',
+      message: detail || 'Permission denied (403). Unable to overwrite this interview session.'
+    };
+  }
+  if (numStatus === 400 || numStatus === 404 || numStatus === 422) {
+    return {
+      isPermanent: true,
+      code: 'validation_error',
+      message: detail || `Invalid interview save request (HTTP ${numStatus}).`
+    };
+  }
+  if (numStatus !== null) {
+    return {
+      isPermanent: false,
+      code: 'transient_server_error',
+      message: detail || `Server temporarily unavailable (HTTP ${numStatus}). Ready to retry safely.`
+    };
+  }
+  return {
+    isPermanent: false,
+    code: 'transient_network_error',
+    message: error?.message || 'Network connection interrupted while saving interview.'
+  };
+}
+
+function sanitizeInterviewForLocalCache(entry) {
+  if (!entry || typeof entry !== 'object') return entry;
+  const clone = { ...entry };
+  delete clone.parsedResumeData;
+  if (typeof clone.audioUrl === 'string' && clone.audioUrl.startsWith('data:')) {
+    clone.audioUrl = null;
+  }
+  if (Array.isArray(clone.answers)) {
+    clone.answers = clone.answers.map((ans) => {
+      if (!ans || typeof ans !== 'object') return ans;
+      const cleanAns = { ...ans };
+      if (cleanAns.telemetry && typeof cleanAns.telemetry === 'object') {
+        const cleanTel = { ...cleanAns.telemetry };
+        if (typeof cleanTel.audioUrl === 'string' && cleanTel.audioUrl.startsWith('data:')) {
+          cleanTel.audioUrl = null;
+        }
+        cleanAns.telemetry = cleanTel;
+      }
+      if (typeof cleanAns.audioUrl === 'string' && cleanAns.audioUrl.startsWith('data:')) {
+        cleanAns.audioUrl = null;
+      }
+      return cleanAns;
+    });
+  }
+  return clone;
+}
+
+function notifySaveSyncListeners(interviewId, state) {
+  for (const fn of saveSyncListeners) {
+    try {
+      fn(interviewId, state);
+    } catch {
+      // ignore listener failures
+    }
+  }
+}
+
+function updateStoredInterviewRecord(interviewId, updater) {
+  try {
+    const all = JSON.parse(localStorage.getItem(STORAGE_INTERVIEWS) || '[]');
+    const idx = all.findIndex((i) => i && String(i.id) === String(interviewId));
+    if (idx !== -1) {
+      all[idx] = sanitizeInterviewForLocalCache(updater(all[idx]));
+      localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(all));
+      return all[idx];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 export const interviewStore = {
   async waitForPendingSaves() {
     if (pendingSavePromises.size === 0) return;
     await Promise.allSettled(Array.from(pendingSavePromises));
+  },
+
+  subscribeSyncStatus(listener) {
+    if (typeof listener !== 'function') return () => {};
+    saveSyncListeners.add(listener);
+    return () => {
+      saveSyncListeners.delete(listener);
+    };
   },
 
   getAll() {
@@ -662,7 +762,11 @@ export const interviewStore = {
               ...nested,
               ...inv,
               overallScore: score,
-              overall_score: score
+              overall_score: score,
+              syncPending: false,
+              syncStatus: 'saved',
+              syncError: null,
+              syncPermanentError: false
             };
           });
 
@@ -677,7 +781,7 @@ export const interviewStore = {
             !backendIds.has(i.id) &&
             (i.syncPending === true || i.deletePending === true || !userId || i.userId !== userId)
           );
-          const merged = [...filteredBackend, ...remainingLocal];
+          const merged = [...filteredBackend, ...remainingLocal].map(sanitizeInterviewForLocalCache);
           localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(merged));
           return this.getUserInterviews(userId);
         }
@@ -710,68 +814,197 @@ export const interviewStore = {
     return null;
   },
 
-  saveInterview(interviewData) {
-    const interviews = this.getAll();
-    const newEntry = {
-      id: 'inv_' + Date.now(),
-      date: new Date().toISOString(),
-      ...interviewData,
-      syncPending: true,
-      syncError: null
-    };
-
-    // Save to local storage for immediate UI rendering
-    interviews.unshift(newEntry);
-    localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(interviews));
-    clearDashboardAnalyticsCache(newEntry.userId);
-    clearPreparationCache(newEntry.userId);
-
-    // Authoritative persist to backend
-    try {
-      const savePromise = fetch(`${API_BASE}/interviews`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(newEntry)
-      })
-      .then(async res => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        return res.json();
-      })
-      .then(json => {
-        if (json && json.success && json.interview) {
-          const all = this.getAll();
-          const idx = all.findIndex(i => i.id === newEntry.id);
-          if (idx !== -1) {
-            all[idx] = { ...newEntry, ...json.interview, syncPending: false, syncError: null };
-            localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(all));
-            clearDashboardAnalyticsCache(newEntry.userId);
-            clearPreparationCache(newEntry.userId);
-          }
-        }
-      })
-      .catch(err => {
-        console.info('Backend async save deferred:', err.message);
-        const all = this.getAll();
-        const idx = all.findIndex(i => i.id === newEntry.id);
-        if (idx !== -1) {
-          all[idx] = { ...all[idx], syncPending: true, syncError: err.message };
-          localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(all));
-        }
-      })
-      .finally(() => {
-        pendingSavePromises.delete(savePromise);
-      });
-      pendingSavePromises.add(savePromise);
-    } catch (e) {
-      // silent
+  _executeSaveWithRetry(invId, payload, options = {}) {
+    if (inFlightSaveById.has(invId)) {
+      return inFlightSaveById.get(invId);
     }
 
-    return newEntry;
+    const maxRetries = Number.isFinite(Number(options.maxRetries)) ? Math.max(0, Number(options.maxRetries)) : 2;
+    const baseDelayMs = Number.isFinite(Number(options.retryDelayMs)) ? Math.max(0, Number(options.retryDelayMs)) : 250;
+    const fetchImpl = options.fetchImpl || globalThis.fetch;
+
+    const savePromise = (async () => {
+      let lastClassification = null;
+
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        const attemptNum = attempt + 1;
+        const statusLabel = attempt === 0 ? 'saving' : 'retrying';
+        updateStoredInterviewRecord(invId, (cur) => ({
+          ...cur,
+          syncPending: true,
+          syncStatus: statusLabel,
+          syncAttempts: attemptNum,
+          syncPermanentError: false
+        }));
+        notifySaveSyncListeners(invId, {
+          syncPending: true,
+          syncStatus: statusLabel,
+          syncAttempts: attemptNum,
+          syncError: null,
+          syncPermanentError: false
+        });
+
+        try {
+          const res = await fetchImpl(`${API_BASE}/interviews`, {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify(payload)
+          });
+
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            const detail = json?.detail || json?.message || '';
+            lastClassification = classifyInterviewSaveError({ status: res.status, detail });
+            if (lastClassification.isPermanent) {
+              updateStoredInterviewRecord(invId, (cur) => ({
+                ...cur,
+                syncPending: false,
+                syncStatus: 'permanent_error',
+                syncError: lastClassification.message,
+                syncPermanentError: true,
+                syncAttempts: attemptNum
+              }));
+              notifySaveSyncListeners(invId, {
+                syncPending: false,
+                syncStatus: 'permanent_error',
+                syncError: lastClassification.message,
+                syncPermanentError: true,
+                syncAttempts: attemptNum
+              });
+              return { success: false, permanent: true, error: lastClassification.message, interview: null };
+            }
+          } else if (json && json.success && json.interview) {
+            pendingSavePayloads.delete(invId);
+            const savedRecord = updateStoredInterviewRecord(invId, (cur) => ({
+              ...cur,
+              ...json.interview,
+              syncPending: false,
+              syncStatus: 'saved',
+              syncError: null,
+              syncPermanentError: false,
+              syncAttempts: attemptNum
+            }));
+            clearDashboardAnalyticsCache(payload.userId);
+            clearPreparationCache(payload.userId);
+            notifySaveSyncListeners(invId, {
+              syncPending: false,
+              syncStatus: 'saved',
+              syncError: null,
+              syncPermanentError: false,
+              syncAttempts: attemptNum,
+              interview: savedRecord || json.interview
+            });
+            return { success: true, permanent: false, error: null, interview: savedRecord || json.interview };
+          } else {
+            lastClassification = classifyInterviewSaveError({
+              status: res.status,
+              detail: json?.detail || 'Unexpected save response from server.'
+            });
+          }
+        } catch (err) {
+          lastClassification = classifyInterviewSaveError({ error: err });
+        }
+
+        if (attempt < maxRetries && !lastClassification?.isPermanent) {
+          const delay = baseDelayMs * (attempt + 1);
+          if (delay > 0) {
+            await new Promise((resolve) => setTimeout(resolve, delay));
+          }
+        }
+      }
+
+      const finalMsg = lastClassification?.message || 'Unable to save interview right now. You can retry safely.';
+      updateStoredInterviewRecord(invId, (cur) => ({
+        ...cur,
+        syncPending: true,
+        syncStatus: 'failed',
+        syncError: finalMsg,
+        syncPermanentError: false
+      }));
+      notifySaveSyncListeners(invId, {
+        syncPending: true,
+        syncStatus: 'failed',
+        syncError: finalMsg,
+        syncPermanentError: false
+      });
+      return { success: false, permanent: false, error: finalMsg, interview: null };
+    })();
+
+    inFlightSaveById.set(invId, savePromise);
+    pendingSavePromises.add(savePromise);
+    savePromise.finally(() => {
+      inFlightSaveById.delete(invId);
+      pendingSavePromises.delete(savePromise);
+    });
+    return savePromise;
+  },
+
+  saveInterview(interviewData, options = {}) {
+    const interviews = this.getAll();
+    const invId = interviewData?.id || ('inv_' + Date.now());
+    const fullPayload = {
+      id: invId,
+      date: interviewData?.date || new Date().toISOString(),
+      ...interviewData
+    };
+    const cachedEntry = sanitizeInterviewForLocalCache({
+      ...fullPayload,
+      syncPending: true,
+      syncStatus: 'saving',
+      syncError: null,
+      syncPermanentError: false,
+      syncAttempts: 0
+    });
+
+    const existingIdx = interviews.findIndex((i) => i && String(i.id) === String(invId));
+    if (existingIdx !== -1) {
+      interviews[existingIdx] = cachedEntry;
+    } else {
+      interviews.unshift(cachedEntry);
+    }
+    localStorage.setItem(STORAGE_INTERVIEWS, JSON.stringify(interviews));
+    pendingSavePayloads.set(invId, fullPayload);
+    clearDashboardAnalyticsCache(fullPayload.userId);
+    clearPreparationCache(fullPayload.userId);
+
+    try {
+      this._executeSaveWithRetry(invId, fullPayload, options);
+    } catch {
+      // ignore synchronous fetch harness issues
+    }
+
+    return cachedEntry;
+  },
+
+  async retrySaveInterview(interviewId, options = {}) {
+    if (!interviewId) {
+      return { success: false, permanent: true, error: 'Missing interview ID.' };
+    }
+    const existing = this.getAll().find((i) => i && String(i.id) === String(interviewId) && !i.deletePending);
+    if (existing?.syncPermanentError && !options.force) {
+      return { success: false, permanent: true, error: existing.syncError || 'Save rejected by server.' };
+    }
+    const payload = pendingSavePayloads.get(interviewId) || existing;
+    if (!payload) {
+      return { success: false, permanent: true, error: 'Interview record unavailable to retry.' };
+    }
+    return await this._executeSaveWithRetry(interviewId, payload, options);
+  },
+
+  async syncPendingInterviews(userId, options = {}) {
+    const pending = this.getUserInterviews(userId).filter(
+      (i) => i.syncPending === true && !i.syncPermanentError && !i.deletePending
+    );
+    const results = [];
+    for (const item of pending) {
+      const res = await this.retrySaveInterview(item.id, options);
+      results.push({ id: item.id, ...res });
+    }
+    return results;
   },
 
   deleteInterview(interviewId) {
+    pendingSavePayloads.delete(interviewId);
     // Mark deletePending locally immediately so UI/sync respect intent
     const current = this.getAll();
     const marked = current.map(i =>

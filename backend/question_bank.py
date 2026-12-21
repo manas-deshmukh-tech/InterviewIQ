@@ -364,10 +364,11 @@ def generate_resume_targeted_questions(
 
     skills_sample = resume_skills[:6] if resume_skills else ["modern software engineering"]
     primary_project = resume_projects[0] if resume_projects else "your most demanding recent production project"
+    proj_hash = compute_question_hash(f"{role}:{primary_project}")[:8]
 
     # Project Defense Question
     questions.append({
-        "id": f"resume_proj_defense_{random.randint(100, 999)}",
+        "id": f"resume_proj_defense_{proj_hash}",
         "question": f"In your resume, you highlighted working on '{primary_project}'. Walk me through the technical architecture, why you selected ({', '.join(skills_sample[:3])}), and the single most difficult architectural bottleneck you overcame.",
         "topic": "Project Defense & System Architecture",
         "questionType": "project",
@@ -384,8 +385,9 @@ def generate_resume_targeted_questions(
 
     if count > 1 and len(skills_sample) >= 2:
         top_skill = skills_sample[0]
+        skill_hash = compute_question_hash(f"{role}:{top_skill}")[:8]
         questions.append({
-            "id": f"resume_skill_deep_{random.randint(100, 999)}",
+            "id": f"resume_skill_deep_{skill_hash}",
             "question": f"Your resume emphasizes strong proficiency with {top_skill}. How do you leverage {top_skill} for production-grade reliability, concurrency, and performance optimization in {role} systems?",
             "topic": f"{top_skill} Practical Implementation",
             "questionType": "practical",
@@ -400,7 +402,111 @@ def generate_resume_targeted_questions(
             "followUp": f"What common architectural anti-pattern do developers frequently commit when using {top_skill}?"
         })
 
+    if count > 2 and len(resume_projects) > 1:
+        sec_project = resume_projects[1]
+        sec_hash = compute_question_hash(f"{role}:{sec_project}")[:8]
+        questions.append({
+            "id": f"resume_sec_proj_{sec_hash}",
+            "question": f"Looking at '{sec_project}' on your resume, why did you choose that specific architecture and stack over alternatives, and what trade-offs did you make?",
+            "topic": "Project Architecture & Trade-Offs",
+            "questionType": "project",
+            "level": norm_level,
+            "idealKeywords": skills_sample + ["trade-offs", "architecture", "scalability", "maintainability"],
+            "rubric": {
+                "correctness": "Explains concrete architectural choices and constraints in the project.",
+                "depth": "Contrasts viable alternatives with data-backed rationale.",
+                "clarity": "Clear technical justification.",
+                "examples": "References measurable outcomes or lessons learned."
+            },
+            "followUp": f"If you had to refactor '{sec_project}' for a larger team today, what would you change first?"
+        })
+
     return questions[:count]
+
+
+_RESUME_SKILL_CATALOG = [
+    "Python", "FastAPI", "Django", "Flask", "JavaScript", "TypeScript", "React", "Next.js",
+    "Node.js", "Java", "Spring Boot", "SQL", "PostgreSQL", "MySQL", "MongoDB", "Redis",
+    "Docker", "Kubernetes", "AWS", "GCP", "GraphQL", "REST API", "Microservices",
+    "Git", "CI/CD", "Pandas", "NumPy", "PyTorch", "TensorFlow", "Scikit-Learn", "Linux",
+]
+
+
+def extract_resume_highlights(resume_text: str) -> Dict[str, List[str]]:
+    """Extracts recognizable technical skills and project phrases from raw resume text."""
+    import re
+    text = str(resume_text or "").strip()
+    if not text:
+        return {"skills": [], "projects": []}
+
+    skills: List[str] = []
+    for skill in _RESUME_SKILL_CATALOG:
+        pat = rf"(?:\b|^){re.escape(skill).replace(r'\\+', r'\+')}(?:\b|$)"
+        if re.search(pat, text, re.IGNORECASE) and skill not in skills:
+            skills.append(skill)
+
+    projects: List[str] = []
+    proj_pat = re.compile(
+        r"(?:project|developed|built|architected|created|implemented)\s*[:\-–]?\s*([A-Za-z0-9][A-Za-z0-9\s\-–/]{4,55})",
+        re.IGNORECASE,
+    )
+    for m in proj_pat.finditer(text):
+        phrase = " ".join(m.group(1).strip().split())
+        if len(phrase) >= 6 and phrase not in projects and not re.match(r"^(the|a|an|in|on|with|using)\b", phrase, re.I):
+            projects.append(phrase)
+        if len(projects) >= 3:
+            break
+
+    return {"skills": skills[:8], "projects": projects}
+
+
+def generate_resume_offline_questions(
+    role: str,
+    level: str = "Mid Level",
+    category: Optional[str] = None,
+    resume_text: str = "",
+    count: int = 3
+) -> List[Dict[str, Any]]:
+    """
+    Offline fallback generator for /api/ai/generate-questions that extracts actual skills/projects
+    from uploaded resume text rather than returning generic templates.
+    """
+    target_n = max(1, min(10, int(count or 3)))
+    highlights = extract_resume_highlights(resume_text)
+    skills = highlights["skills"]
+    projects = highlights["projects"]
+
+    results: List[Dict[str, Any]] = []
+    if skills or projects:
+        results.extend(
+            generate_resume_targeted_questions(
+                resume_skills=skills,
+                resume_projects=projects,
+                role=role,
+                level=level,
+                count=min(3, target_n),
+            )
+        )
+
+    if len(results) < target_n:
+        norm_role = normalize_role(role)
+        pool = QUESTION_BANK.get(norm_role) or generate_custom_role_questions(role, level, count=target_n)
+        seen_texts = {compute_question_hash(q.get("question", "")) for q in results}
+        for q in pool:
+            if len(results) >= target_n:
+                break
+            qh = compute_question_hash(q.get("question", ""))
+            if qh not in seen_texts:
+                seen_texts.add(qh)
+                results.append(q)
+
+    return results[:target_n]
+
+def get_resume_anchor_limit(target_count: int) -> int:
+    """Caps resume anchor count at 2 for <5-question rounds (keeping a role-bank slot) and 3 otherwise."""
+    goal = max(1, int(target_count or 1))
+    return min(3, goal) if goal >= 5 else min(2, goal)
+
 
 def select_calibrated_questions(
     role: str,
@@ -409,13 +515,17 @@ def select_calibrated_questions(
     user_history_ids: Optional[List[str]] = None,
     custom_role_title: str = "",
     resume_skills: Optional[List[str]] = None,
-    resume_projects: Optional[List[str]] = None
+    resume_projects: Optional[List[str]] = None,
+    user_history_hashes: Optional[List[str]] = None,
+    resume_questions: Optional[List[Dict[str, Any]]] = None,
+    question_source: str = "builtin",
+    focus_topic: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Master Selection and Deduplication Function:
     1. Determines target question count from duration (5m: 3, 15m: 5, 30m: 9, 45m: 13).
-    2. Incorporates resume-targeted questions if resume artifacts exist.
-    3. Filters out questions previously asked to this candidate (from user_history_ids).
+    2. Retains 1-3 resume-generated/targeted questions as primary anchors when resume input is active.
+    3. Filters out questions previously asked to this candidate (by ID and text hash).
     4. Calibrates question difficulty against candidate seniority level.
     5. Ensures zero within-session duplication and maximum cross-session novelty.
     """
@@ -423,12 +533,39 @@ def select_calibrated_questions(
     norm_role = normalize_role(role)
     norm_level = normalize_level(level)
     history_set = set(user_history_ids or [])
+    history_hash_set = set(user_history_hashes or [])
 
     selected_questions: List[Dict[str, Any]] = []
     seen_ids = set()
+    seen_texts = set()
 
-    # Step A: Generate Resume-Targeted Questions if provided (up to 2 questions)
-    if (resume_skills or resume_projects) and target_count >= 3:
+    # Step A: Preserve explicit resume-generated anchor questions (1-3, max 2 on <5-question rounds)
+    anchor_limit = get_resume_anchor_limit(target_count)
+    if str(question_source or "").lower() == "resume" and resume_questions:
+        for rq in resume_questions:
+            if len(selected_questions) >= anchor_limit:
+                break
+            if not isinstance(rq, dict) or not rq.get("question"):
+                continue
+            q_text = str(rq.get("question")).strip()
+            q_hash = compute_question_hash(q_text)
+            q_id = rq.get("id") or f"resume_anchor_{q_hash[:8]}"
+            if q_id not in seen_ids and q_hash not in seen_texts:
+                normalized_rq = {
+                    **rq,
+                    "id": q_id,
+                    "question": q_text,
+                    "topic": rq.get("topic") or rq.get("category") or "Resume Project Defense",
+                    "category": rq.get("category") or "Project Defense",
+                    "level": rq.get("level") or norm_level,
+                    "isResumeQuestion": True,
+                }
+                selected_questions.append(normalized_rq)
+                seen_ids.add(q_id)
+                seen_texts.add(q_hash)
+
+    # Otherwise generate deterministic resume-targeted questions when skills/projects were supplied
+    if len(selected_questions) == 0 and (resume_skills or resume_projects) and target_count >= 3:
         resume_count = 2 if target_count >= 5 else 1
         resume_qs = generate_resume_targeted_questions(
             resume_skills=resume_skills or [],
@@ -438,8 +575,11 @@ def select_calibrated_questions(
             count=resume_count
         )
         for rq in resume_qs:
-            selected_questions.append(rq)
-            seen_ids.add(rq["id"])
+            q_hash = compute_question_hash(rq.get("question", ""))
+            if rq["id"] not in seen_ids and q_hash not in seen_texts:
+                selected_questions.append(rq)
+                seen_ids.add(rq["id"])
+                seen_texts.add(q_hash)
 
     # Step B: Fetch Pool from Question Bank or Custom Generator
     pool = QUESTION_BANK.get(norm_role)
@@ -452,20 +592,35 @@ def select_calibrated_questions(
         pool = custom_pool
 
     # Step C: Level Matching & Deduplication Sorting
-    # Partition into unencountered vs encountered
+    # Partition into unencountered vs encountered, prioritizing focus_topic matches when requested
+    focus_terms = [
+        tok for tok in str(focus_topic or "").lower().replace("&", " ").split()
+        if len(tok) >= 3
+    ]
+
+    def _matches_focus(q_obj: Dict[str, Any]) -> bool:
+        if not focus_terms:
+            return False
+        hay = f"{q_obj.get('topic', '')} {q_obj.get('category', '')} {q_obj.get('question', '')}".lower()
+        return any(tok in hay for tok in focus_terms)
+
+    unseen_focus = []
     unseen_exact_level = []
     unseen_other_level = []
     seen_exact_level = []
     seen_other_level = []
 
     for q in pool:
-        q_id = q.get("id")
+        q_id = q.get("id") or q.get("questionId")
+        q_hash = compute_question_hash(q.get("question", ""))
         q_level = normalize_level(q.get("level"))
         is_exact_level = (q_level == norm_level)
-        is_seen = (q_id in history_set)
+        is_seen = (bool(q_id) and q_id in history_set) or (bool(q_hash) and q_hash in history_hash_set)
 
         if not is_seen:
-            if is_exact_level:
+            if _matches_focus(q):
+                unseen_focus.append(q)
+            elif is_exact_level:
                 unseen_exact_level.append(q)
             else:
                 unseen_other_level.append(q)
@@ -476,25 +631,65 @@ def select_calibrated_questions(
                 seen_other_level.append(q)
 
     # Prioritization Order:
+    # 0. Unseen questions matching targeted weak focus_topic (when requested)
     # 1. Unseen questions matching candidate level exactly
     # 2. Unseen questions from other levels (provides breadth)
     # 3. Seen questions matching candidate level (least recently encountered)
     # 4. Seen questions from other levels
-    prioritized_pool = unseen_exact_level + unseen_other_level + seen_exact_level + seen_other_level
+    prioritized_pool = unseen_focus + unseen_exact_level + unseen_other_level + seen_exact_level + seen_other_level
 
     # Step D: Fill remaining slots up to target_count without duplicating questions
-    seen_texts = {compute_question_hash(q.get("question", "")) for q in selected_questions if q.get("question")}
     for q in prioritized_pool:
         if len(selected_questions) >= target_count:
             break
+        q_id = q.get("id") or q.get("questionId")
         q_hash = compute_question_hash(q.get("question", ""))
-        if q["id"] not in seen_ids and q_hash not in seen_texts:
-            selected_questions.append(q)
-            seen_ids.add(q["id"])
-            if q_hash:
-                seen_texts.add(q_hash)
+        if q_id and q_id in seen_ids:
+            continue
+        if q_hash and q_hash in seen_texts:
+            continue
+        selected_questions.append(q)
+        if q_id:
+            seen_ids.add(q_id)
+        if q_hash:
+            seen_texts.add(q_hash)
 
     return selected_questions[:target_count]
+
+
+def get_adaptive_question_pool(
+    role: str,
+    selected_questions: Optional[List[Dict[str, Any]]] = None,
+    user_history_ids: Optional[List[str]] = None,
+    user_history_hashes: Optional[List[str]] = None,
+    custom_role_title: str = "",
+) -> List[Dict[str, Any]]:
+    """Returns remaining unseen multi-level questions in a role bank for live difficulty adaptation."""
+    norm_role = normalize_role(role)
+    pool = QUESTION_BANK.get(norm_role)
+    if not pool or norm_role == "Other / Custom Role":
+        pool = []
+        for lvl in ("Fresher / Entry", "Mid Level", "Senior", "Staff / Architect"):
+            pool.extend(generate_custom_role_questions(custom_role_title or norm_role, level=lvl, count=4))
+
+    excluded_ids = {str(q.get("id") or q.get("questionId")) for q in (selected_questions or []) if (q.get("id") or q.get("questionId"))}
+    excluded_ids.update(str(hid) for hid in (user_history_ids or []) if hid)
+    excluded_hashes = {compute_question_hash(q.get("question", "")) for q in (selected_questions or []) if q.get("question")}
+    excluded_hashes.update(str(hh) for hh in (user_history_hashes or []) if hh)
+
+    candidates: List[Dict[str, Any]] = []
+    seen_texts = set(excluded_hashes)
+    for q in pool:
+        qid = str(q.get("id") or q.get("questionId") or "")
+        qhash = compute_question_hash(q.get("question", ""))
+        if qid and qid in excluded_ids:
+            continue
+        if qhash and qhash in seen_texts:
+            continue
+        if qhash:
+            seen_texts.add(qhash)
+        candidates.append(q)
+    return candidates
 
 # ==================== Topic Weakness & Adaptive Learning Engine ====================
 
@@ -515,36 +710,83 @@ def classify_score_band(score: float) -> str:
         return "skill_refinement"
     return "advanced_mastery"
 
+def _extract_answer_score(a: Dict[str, Any]) -> float:
+    """Resolves answer score from top-level fields, nested evaluation object, or 4-pillar rubric."""
+    eval_obj = a.get("evaluation") if isinstance(a.get("evaluation"), dict) else {}
+    score = a.get("score")
+    if score is None:
+        score = a.get("overallScore")
+    if score is None:
+        score = eval_obj.get("overallScore")
+    if score is None:
+        rubric_src = a.get("rubric") or eval_obj.get("metrics") or eval_obj.get("explainableRubric") or {}
+
+        def _extract_dim(key: str) -> float:
+            val = rubric_src.get(key)
+            if isinstance(val, dict):
+                return float(val.get("score") or 0)
+            return float(val or 0)
+
+        c = _extract_dim("correctness")
+        d = _extract_dim("depth")
+        cl = _extract_dim("clarity")
+        ex = _extract_dim("examples")
+        return float(round(c * 0.40 + d * 0.25 + cl * 0.15 + ex * 0.20))
+    return float(score)
+
+
 def evaluate_topic_breakdown(answers: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Computes average technical score grouped by topic.
+    Pairs adaptive follow-up answers with their parent question unit so follow-up
+    evidence refines that question's score without double-weighting the topic.
     Identifies strengths, weaknesses, and performance bands.
     """
-    topic_scores_raw: Dict[str, List[float]] = {}
+    topic_units: Dict[str, List[Dict[str, Any]]] = {}
 
     for a in answers:
         topic = a.get("topic") or a.get("category") or "General Engineering"
-        score = a.get("score")
-        if score is None:
-            rubric = a.get("rubric") or {}
-            c = float(rubric.get("correctness") or 0)
-            d = float(rubric.get("depth") or 0)
-            cl = float(rubric.get("clarity") or 0)
-            ex = float(rubric.get("examples") or 0)
-            score = round(c * 0.40 + d * 0.25 + cl * 0.15 + ex * 0.20)
-        else:
-            score = float(score)
+        score = _extract_answer_score(a)
+        qid = a.get("questionId") or a.get("id")
+        qtext = str(a.get("question") or a.get("questionText") or "").strip().lower()
+        parent_q = str(a.get("parentQuestion") or "").strip().lower()
+        is_follow_up = bool(a.get("isFollowUp"))
 
-        if topic not in topic_scores_raw:
-            topic_scores_raw[topic] = []
-        topic_scores_raw[topic].append(score)
+        units = topic_units.setdefault(topic, [])
+        if is_follow_up:
+            matched_unit = None
+            if qid:
+                for unit in reversed(units):
+                    if unit["qid"] == qid and not unit["has_followup"]:
+                        matched_unit = unit
+                        break
+            if matched_unit is None and parent_q:
+                for unit in reversed(units):
+                    if unit["qtext"] == parent_q and not unit["has_followup"]:
+                        matched_unit = unit
+                        break
+            if matched_unit is None and units and not units[-1]["has_followup"]:
+                matched_unit = units[-1]
+
+            if matched_unit is not None:
+                matched_unit["scores"].append(score)
+                matched_unit["has_followup"] = True
+                continue
+
+        units.append({
+            "qid": qid,
+            "qtext": qtext,
+            "scores": [score],
+            "has_followup": is_follow_up,
+        })
 
     topic_summary: Dict[str, Any] = {}
     weaknesses = []
     strengths = []
 
-    for topic, scores in topic_scores_raw.items():
-        avg = round(sum(scores) / len(scores), 1)
+    for topic, units in topic_units.items():
+        unit_scores = [sum(u["scores"]) / len(u["scores"]) for u in units]
+        avg = round(sum(unit_scores) / len(unit_scores), 1)
         band_key = classify_score_band(avg)
         band_info = WEAKNESS_BANDS[band_key]
 
@@ -554,7 +796,7 @@ def evaluate_topic_breakdown(answers: List[Dict[str, Any]]) -> Dict[str, Any]:
             "band": band_info["label"],
             "bandKey": band_key,
             "status": band_info["status"],
-            "questionCount": len(scores)
+            "questionCount": len(unit_scores)
         }
         topic_summary[topic] = entry
 

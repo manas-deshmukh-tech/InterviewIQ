@@ -1,5 +1,6 @@
 import { interviewStore, authState } from './auth.js';
 import { getSessionScore } from './interviewGrouping.js';
+import { escapeHtml } from './dashboardAnalytics.js';
 
 export function renderCandidateDashboard(container, currentUser, onNewInterview, onViewReport) {
   function render() {
@@ -82,14 +83,14 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
         <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 2rem;">
           <div>
             <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.4rem;">
-              <span class="badge badge-cyan">${currentUser.role} Control Center</span>
+              <span class="badge badge-cyan">${escapeHtml(currentUser.role || 'Candidate')} Control Center</span>
               <span class="badge badge-emerald">Verified Account</span>
             </div>
             <h1 style="font-size: 2.2rem; font-weight: 800; color: var(--text-main); letter-spacing: -0.02em;">
-              Welcome back, ${currentUser.name || (currentUser.email ? currentUser.email.split('@')[0] : 'Candidate')}
+              Welcome back, ${escapeHtml(currentUser.name || (currentUser.email ? currentUser.email.split('@')[0] : 'Candidate'))}
             </h1>
             <p style="font-size: 0.95rem; color: var(--text-secondary); margin-top: 0.2rem;">
-              Target Track: <strong style="color: var(--text-main);">${currentUser.targetRole || 'Not set'}</strong> • Level: <strong style="color: var(--text-main);">${currentUser.level || 'Not set'}</strong>
+              Target Track: <strong style="color: var(--text-main);">${escapeHtml(currentUser.targetRole || 'Not set')}</strong> • Level: <strong style="color: var(--text-main);">${escapeHtml(currentUser.level || 'Not set')}</strong>
             </p>
           </div>
 
@@ -110,7 +111,7 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
                   Adaptive Intelligence
                 </span>
                 <span class="badge" style="background: ${activeRecommendation.scenario === 'C' ? 'rgba(16,185,129,0.2)' : 'rgba(56,189,248,0.2)'}; color: ${activeRecommendation.scenario === 'C' ? '#34d399' : '#38bdf8'}; font-weight: 700;">
-                  Scenario ${activeRecommendation.scenario}
+                  Scenario ${escapeHtml(activeRecommendation.scenario)}
                 </span>
                 ${scoreDelta !== 0 ? `
                   <span class="badge" style="background: ${scoreDelta > 0 ? 'rgba(16,185,129,0.25)' : 'rgba(239,68,68,0.25)'}; color: ${scoreDelta > 0 ? '#34d399' : '#ef4444'}; font-weight: 800;">
@@ -119,10 +120,10 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
                 ` : ''}
               </div>
               <h3 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.35rem;">
-                ${activeRecommendation.headline}
+                ${escapeHtml(activeRecommendation.headline)}
               </h3>
               <p style="font-size: 0.9rem; color: var(--text-secondary); margin: 0; line-height: 1.45;">
-                ${activeRecommendation.actionMessage}
+                ${escapeHtml(activeRecommendation.actionMessage)}
               </p>
             </div>
 
@@ -287,33 +288,33 @@ export function renderCandidateDashboard(container, currentUser, onNewInterview,
                   ${interviews.map(inv => `
                     <tr style="border-bottom: 1px solid rgba(255,255,255,0.04); transition: background 0.15s;" onmouseover="this.style.background='rgba(255,255,255,0.02)'" onmouseout="this.style.background='transparent'">
                       <td style="padding: 0.9rem 0.5rem;">
-                        <strong style="color: var(--text-main); display: block;">${inv.title}</strong>
-                        <span style="font-size: 0.72rem; color: var(--text-muted);">${new Date(inv.date).toLocaleDateString()} • Project: ${inv.projectName}</span>
+                        <strong style="color: var(--text-main); display: block;">${escapeHtml(inv.title || 'Mock Interview')}</strong>
+                        <span style="font-size: 0.72rem; color: var(--text-muted);">${new Date(inv.date).toLocaleDateString()} • Project: ${escapeHtml(inv.projectName || 'General')}</span>
                       </td>
                       <td style="padding: 0.9rem 0.5rem;">
-                        <span class="badge badge-cyan">${inv.category}</span>
+                        <span class="badge badge-cyan">${escapeHtml(inv.category || 'General')}</span>
                       </td>
                       <td style="padding: 0.9rem 0.5rem; color: var(--text-secondary); font-size: 0.82rem;">
-                        ${inv.persona}
+                        ${escapeHtml(inv.persona || 'AI Interviewer')}
                       </td>
                       <td style="padding: 0.9rem 0.5rem;">
                         <strong style="font-size: 1rem; color: ${inv.overallScore >= 80 ? '#34d399' : '#38bdf8'};">${inv.overallScore}%</strong>
                       </td>
                       <td style="padding: 0.9rem 0.5rem; font-size: 0.78rem; color: var(--text-secondary);">
-                        ${inv.metrics.avgPaceWpm} WPM • ${inv.metrics.fillerWordsCount} fillers
+                        ${inv.metrics?.avgPaceWpm ?? 0} WPM • ${inv.metrics?.fillerWordsCount ?? 0} fillers
                       </td>
                       <td style="padding: 0.9rem 0.5rem;">
                         ${inv.recordingOptIn ? `
-                          <button type="button" class="btn btn-secondary btn-sm play-rec-btn" data-id="${inv.id}" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">
+                          <button type="button" class="btn btn-secondary btn-sm play-rec-btn" data-id="${escapeHtml(inv.id)}" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">
                             ▶ Replay
                           </button>
                         ` : '<span style="font-size: 0.75rem; color: var(--text-muted);">Opted Out</span>'}
                       </td>
                       <td style="padding: 0.9rem 0.5rem; text-align: right;">
-                        <button type="button" class="btn btn-secondary btn-sm view-rubric-btn" data-id="${inv.id}" style="margin-right: 0.4rem;">
+                        <button type="button" class="btn btn-secondary btn-sm view-rubric-btn" data-id="${escapeHtml(inv.id)}" style="margin-right: 0.4rem;">
                           Rubric
                         </button>
-                        <button type="button" class="del-inv-btn" data-id="${inv.id}" title="Delete session" style="background: none; border: none; color: #fda4af; cursor: pointer; font-size: 1rem;">
+                        <button type="button" class="del-inv-btn" data-id="${escapeHtml(inv.id)}" title="Delete session" style="background: none; border: none; color: #fda4af; cursor: pointer; font-size: 1rem;">
                           ✕
                         </button>
                       </td>
