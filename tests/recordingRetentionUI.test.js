@@ -137,12 +137,16 @@ test('FeedbackReport — expired recording shows Recording expired and preserves
   assert.ok(container.innerHTML.includes('Explain database indexing.'), 'Question evaluation must remain visible');
 });
 
-test('FeedbackReport — HTTP 410 on download disables button and shows Recording expired', async (t) => {
+test('FeedbackReport — HTTP 410 on download disables button and sends Authorization header', async (t) => {
+  let capturedAuth = null;
   const env = createDomEnv({
-    fetchImpl: async () => ({ ok: false, status: 410 })
+    fetchImpl: async (_url, opts) => {
+      capturedAuth = opts?.headers?.Authorization || null;
+      return { ok: false, status: 410 };
+    }
   });
   t.after(() => env.restore());
-  globalThis.localStorage.setItem('interviewiq_token', 'tok_123');
+  globalThis.localStorage.setItem('ai_interview_token', 'tok_123');
   const container = env.createContainer();
 
   renderFeedbackReport(container, makeReport(), () => {});
@@ -150,6 +154,7 @@ test('FeedbackReport — HTTP 410 on download disables button and shows Recordin
   btn.click();
   await new Promise((r) => setTimeout(r, 15));
 
+  assert.equal(capturedAuth, 'Bearer tok_123');
   assert.equal(btn.disabled, true);
   assert.equal(btn.textContent, 'Recording expired');
 });

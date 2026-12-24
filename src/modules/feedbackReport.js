@@ -1,6 +1,6 @@
 import confetti from 'canvas-confetti';
 import { escapeHtml } from './dashboardAnalytics.js';
-import { interviewStore } from './auth.js';
+import { interviewStore, getAuthHeaders } from './auth.js';
 import { resolveTargetInterviewRole } from './interviewSetup.js';
 import { getSessionScore } from './interviewGrouping.js';
 import { fetchInterviewFocusEvents, renderFocusMonitoringSectionHtml } from './focusMonitor.js';
@@ -1013,13 +1013,19 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
       downloadAudioBtn.addEventListener('click', async () => {
         try {
           if (hasServerRecording && typeof fetch === 'function') {
-            const token = typeof localStorage !== 'undefined' ? localStorage.getItem('interviewiq_token') : null;
+            const authHeaders = getAuthHeaders();
             const res = await fetch(report.recordingDownloadUrl || `/api/recordings/${report.recordingId}/download`, {
-              headers: token ? { Authorization: `Bearer ${token}` } : {}
+              headers: authHeaders?.Authorization ? { Authorization: authHeaders.Authorization } : {}
             });
             if (res.status === 410) {
               downloadAudioBtn.disabled = true;
               downloadAudioBtn.textContent = 'Recording expired';
+              return;
+            }
+            if (res.status === 401 || res.status === 403 || res.status === 404) {
+              console.warn(`Recording download unavailable (HTTP ${res.status})`);
+              downloadAudioBtn.disabled = true;
+              downloadAudioBtn.textContent = 'Recording unavailable';
               return;
             }
             if (res.ok) {
