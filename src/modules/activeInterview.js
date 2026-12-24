@@ -1,5 +1,6 @@
 import { SpeechEngine } from './speechEngine.js';
 import { escapeHtml } from './dashboardAnalytics.js';
+import { getAuthHeaders } from './auth.js';
 import { SUPPORTED_SPEECH_LANGS } from './speechTranscriptNormalizer.js';
 import {
   evaluateAnswer,
@@ -1013,21 +1014,24 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     const overallScore = hasAttemptedAnswers ? contentAvg : 0;
     const authenticAudioUrl = roundAnswers.map(a => a.telemetry?.audioUrl).filter(Boolean).pop() || null;
     let uploadedRecording = null;
-    if (setupConfig.saveRecording && speechEngine?.recordedAudioBlob && typeof fetch === 'function') {
+    const finalAudioBlob = speechEngine?.recordedAudioBlob || null;
+    if (setupConfig.saveRecording && finalAudioBlob && finalAudioBlob.size > 0 && typeof fetch === 'function') {
       try {
-        const token = typeof localStorage !== 'undefined' ? localStorage.getItem('interviewiq_token') : null;
-        if (token) {
+        const authHeaders = getAuthHeaders();
+        if (authHeaders?.Authorization) {
           const uploadRes = await fetch(`/api/recordings/upload?interview_id=${encodeURIComponent(interviewId)}`, {
             method: 'POST',
             headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': speechEngine.recordedAudioBlob.type || 'audio/webm'
+              Authorization: authHeaders.Authorization,
+              'Content-Type': finalAudioBlob.type || 'audio/webm'
             },
-            body: speechEngine.recordedAudioBlob
+            body: finalAudioBlob
           });
           if (uploadRes.ok) {
             const uploadJson = await uploadRes.json();
             uploadedRecording = uploadJson?.recording || null;
+          } else {
+            console.warn(`Recording upload rejected with HTTP ${uploadRes.status}`);
           }
         }
       } catch (e) {
