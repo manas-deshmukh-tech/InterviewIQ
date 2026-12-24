@@ -1662,22 +1662,22 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
       <div class="demo-fade-in-up demo-report-viewport" style="max-width: 1240px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 0.75rem; padding: 0.75rem 0.5rem 2rem; box-sizing: border-box;">
 
         <!-- 1. HEADER SECTION -->
-        <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.85rem; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: var(--radius-md); backdrop-filter: blur(8px); flex-shrink: 0; margin-bottom: 0.55rem;">
+        <div class="demo-report-banner" style="display: flex; justify-content: space-between; align-items: center; padding: 0.55rem 0.95rem; border-radius: var(--radius-md); backdrop-filter: blur(8px); flex-shrink: 0; margin-bottom: 0.55rem;">
           <div style="display: flex; align-items: center; gap: 0.75rem;">
-            <div style="width: 36px; height: 36px; border-radius: 9px; background: linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%); display: flex; align-items: center; justify-content: center; font-size: 1.25rem; box-shadow: 0 4px 12px rgba(14, 165, 233, 0.35);">
+            <div style="width: 36px; height: 36px; border-radius: 9px; background: linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%); display: flex; align-items: center; justify-content: center; font-size: 1.25rem; box-shadow: 0 4px 12px rgba(14, 165, 233, 0.3);">
               🎯
             </div>
             <div>
-              <h1 style="font-size: 1.35rem; font-weight: 800; color: #fff; line-height: 1.2; margin: 0; letter-spacing: -0.02em;">
+              <h1 class="demo-report-title" style="font-size: 1.35rem; font-weight: 800; line-height: 1.2; margin: 0; letter-spacing: -0.02em;">
                 Demo Interview Evaluation Report
               </h1>
-              <p style="font-size: 0.8rem; color: var(--text-secondary); margin: 0.15rem 0 0;">
+              <p class="demo-report-subtitle" style="font-size: 0.8rem; margin: 0.15rem 0 0;">
                 Evaluated by <strong style="color: #38bdf8;">${sessionInterviewer.name}</strong> • Combined Voice &amp; Video Proctoring Analysis
               </p>
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 0.65rem;">
-            <span style="font-size: 0.72rem; color: var(--text-muted); background: rgba(255,255,255,0.04); padding: 0.25rem 0.65rem; border-radius: 9999px; border: 1px solid rgba(255,255,255,0.08);">
+            <span class="demo-report-pill" style="font-size: 0.72rem; padding: 0.25rem 0.65rem; border-radius: 9999px; font-weight: 600;">
               Free Diagnostic Round
             </span>
             <span class="badge" style="background: ${scoreColor}22; color: ${scoreColor}; border: 1.5px solid ${scoreColor}66; font-size: 0.82rem; padding: 0.32rem 0.95rem; font-weight: 700; border-radius: 9999px; box-shadow: 0 0 16px ${scoreColor}22;">
@@ -1687,44 +1687,44 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         </div>
 
         <!-- 2. COMPOSITE SCORE SNAPSHOT (3 CARDS) -->
-        <div style="display: grid; grid-template-columns: 215px 1fr 1fr; gap: 0.75rem; margin-bottom: 0.55rem; flex-shrink: 0;">
+        <div class="demo-report-snapshot-grid" style="display: grid; grid-template-columns: 215px 1fr 1fr; gap: 0.75rem; margin-bottom: 0.55rem; flex-shrink: 0;">
 
           <!-- Overall Composite Score Card -->
-          <div class="glass-card" style="padding: 0.75rem 0.9rem; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.09);">
-            <div style="width: 86px; height: 86px; border-radius: 50%; background: conic-gradient(${scoreColor} 0% ${combinedScore}%, rgba(255,255,255,0.08) ${combinedScore}% 100%); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 20px ${scoreColor}33;">
-              <div style="width: 70px; height: 70px; border-radius: 50%; background: var(--bg-card); display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                <span style="font-size: 1.75rem; font-weight: 800; color: #fff; line-height: 1;">${combinedScore}</span>
-                <span style="font-size: 0.62rem; color: var(--text-muted); line-height: 1; margin-top: 2px;">/ 100</span>
+          <div class="glass-card demo-report-card" style="padding: 0.75rem 0.9rem; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; border-radius: var(--radius-md);">
+            <div class="demo-report-ring-track" style="width: 86px; height: 86px; border-radius: 50%; background: conic-gradient(${scoreColor} 0% ${combinedScore}%, var(--demo-ring-track, rgba(255,255,255,0.08)) ${combinedScore}% 100%); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 20px ${scoreColor}33;">
+              <div class="demo-report-ring-inner" style="width: 70px; height: 70px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center;">
+                <span class="demo-report-score-value" style="font-size: 1.75rem; font-weight: 800; line-height: 1;">${combinedScore}</span>
+                <span class="demo-report-muted" style="font-size: 0.62rem; line-height: 1; margin-top: 2px;">/ 100</span>
               </div>
             </div>
             <div style="margin-top: 0.4rem; font-weight: 700; color: ${scoreColor}; font-size: 0.85rem; letter-spacing: -0.01em;">${scoreLabel}</div>
-            <div style="font-size: 0.66rem; color: var(--text-muted); margin-top: 1px;">Overall Composite Score</div>
+            <div class="demo-report-muted" style="font-size: 0.66rem; margin-top: 1px;">Overall Composite Score</div>
           </div>
 
           <!-- Voice & Verbal Content Card -->
-          <div class="glass-card" style="padding: 0.85rem 1.15rem; display: flex; flex-direction: column; justify-content: space-between; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.09);">
+          <div class="glass-card demo-report-card" style="padding: 0.85rem 1.15rem; display: flex; flex-direction: column; justify-content: space-between; border-radius: var(--radius-md);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.45rem;">
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.1rem;">🎙️</span>
-                <h3 style="font-size: 0.92rem; font-weight: 700; color: #fff; margin: 0;">Voice &amp; Content</h3>
+                <h3 class="demo-report-card-title" style="font-size: 0.92rem; font-weight: 700; margin: 0;">Voice &amp; Content</h3>
               </div>
-              <span class="badge" style="background: rgba(56,189,248,0.15); color: #38bdf8; border: 1px solid rgba(56,189,248,0.3); font-size: 0.88rem; font-weight: 800; padding: 0.18rem 0.6rem;">
+              <span class="badge demo-report-badge-voice" style="font-size: 0.88rem; font-weight: 800; padding: 0.18rem 0.6rem;">
                 ${overall}%
               </span>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 0.95rem;">
               ${[
-                { label: 'Technical Correctness', val: correctness, color: '#38bdf8' },
-                { label: 'Depth & Reasoning', val: depth, color: '#a78bfa' },
-                { label: 'Vocal Articulation', val: clarity, color: '#34d399' },
-                { label: 'Evidence & Examples', val: examples, color: '#fbbf24' }
+                { label: 'Technical Correctness', val: correctness, color: '#0284c7', tone: 'blue' },
+                { label: 'Depth & Reasoning', val: depth, color: '#7c3aed', tone: 'purple' },
+                { label: 'Vocal Articulation', val: clarity, color: '#059669', tone: 'emerald' },
+                { label: 'Evidence & Examples', val: examples, color: '#d97706', tone: 'amber' }
               ].map(m => `
                 <div>
                   <div style="display: flex; justify-content: space-between; font-size: 0.74rem; margin-bottom: 3px;">
-                    <span style="color: var(--text-secondary); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-weight: 500;">${m.label}</span>
-                    <span style="color: ${m.color}; font-weight: 700; font-family: var(--font-mono); margin-left: 4px;">${m.val}/100</span>
+                    <span class="demo-report-metric-label" style="text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-weight: 500;">${m.label}</span>
+                    <span class="demo-report-tone-${m.tone}" style="font-weight: 700; font-family: var(--font-mono); margin-left: 4px;">${m.val}/100</span>
                   </div>
-                  <div style="height: 5px; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden;">
+                  <div class="demo-report-progress-track" style="height: 5px; border-radius: 999px; overflow: hidden;">
                     <div style="width: ${m.val}%; height: 100%; background: ${m.color}; border-radius: 999px; transition: width 0.6s;"></div>
                   </div>
                 </div>
@@ -1733,29 +1733,29 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
           </div>
 
           <!-- Video & Proctoring Telemetry Card -->
-          <div class="glass-card" style="padding: 0.85rem 1.15rem; display: flex; flex-direction: column; justify-content: space-between; border-radius: var(--radius-md); border: 1px solid rgba(255,255,255,0.09);">
+          <div class="glass-card demo-report-card" style="padding: 0.85rem 1.15rem; display: flex; flex-direction: column; justify-content: space-between; border-radius: var(--radius-md);">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.45rem;">
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.1rem;">📹</span>
-                <h3 style="font-size: 0.92rem; font-weight: 700; color: #fff; margin: 0;">Face Demeanor &amp; Proctoring</h3>
+                <h3 class="demo-report-card-title" style="font-size: 0.92rem; font-weight: 700; margin: 0;">Face Demeanor &amp; Proctoring</h3>
               </div>
-              <span class="badge" style="background: rgba(167,139,250,0.15); color: ${hasValidVideo ? '#a78bfa' : '#64748b'}; border: 1px solid rgba(167,139,250,0.3); font-size: 0.88rem; font-weight: 800; padding: 0.18rem 0.6rem;">
+              <span class="badge ${hasValidVideo ? 'demo-report-badge-video' : 'demo-report-badge-muted'}" style="font-size: 0.88rem; font-weight: 800; padding: 0.18rem 0.6rem;">
                 ${hasValidVideo ? `${videoScore}%` : 'Unavailable'}
               </span>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 0.95rem;">
               ${[
-                { label: 'Face In-View Rate', val: presenceVal, color: '#38bdf8', icon: '👤', isPct: true },
-                { label: 'Composure & Poise', val: composureVal, color: '#10b981', icon: '👔' },
-                { label: 'Eye Contact Alignment', val: eyeContactVal, color: '#a78bfa', icon: '👁️' },
-                { label: 'Posture Stability', val: stabilityVal, color: '#fbbf24', icon: '🎥' }
+                { label: 'Face In-View Rate', val: presenceVal, color: '#0284c7', tone: 'blue', icon: '👤', isPct: true },
+                { label: 'Composure & Poise', val: composureVal, color: '#059669', tone: 'emerald', icon: '👔' },
+                { label: 'Eye Contact Alignment', val: eyeContactVal, color: '#7c3aed', tone: 'purple', icon: '👁️' },
+                { label: 'Posture Stability', val: stabilityVal, color: '#d97706', tone: 'amber', icon: '🎥' }
               ].map(m => `
                 <div>
                   <div style="display: flex; justify-content: space-between; font-size: 0.74rem; margin-bottom: 3px;">
-                    <span style="color: var(--text-secondary); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-weight: 500;">${m.icon} ${m.label}</span>
-                    <span style="color: ${m.val !== null ? m.color : '#64748b'}; font-weight: 700; font-family: var(--font-mono); margin-left: 4px;">${m.val !== null ? (m.isPct ? `${m.val}%` : `${m.val}/100`) : '—'}</span>
+                    <span class="demo-report-metric-label" style="text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-weight: 500;">${m.icon} ${m.label}</span>
+                    <span class="${m.val !== null ? `demo-report-tone-${m.tone}` : 'demo-report-muted'}" style="font-weight: 700; font-family: var(--font-mono); margin-left: 4px;">${m.val !== null ? (m.isPct ? `${m.val}%` : `${m.val}/100`) : '—'}</span>
                   </div>
-                  <div style="height: 5px; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden;">
+                  <div class="demo-report-progress-track" style="height: 5px; border-radius: 999px; overflow: hidden;">
                     <div style="width: ${m.val !== null ? m.val : 0}%; height: 100%; background: ${m.val !== null ? m.color : 'transparent'}; border-radius: 999px; transition: width 0.6s;"></div>
                   </div>
                 </div>
@@ -1767,68 +1767,68 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
 
         <!-- 3. QUESTION-BY-QUESTION BREAKDOWN (3 HORIZONTAL CARDS) -->
         <div style="display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin-bottom: 0.55rem;">
-          <div style="font-size: 0.88rem; font-weight: 700; color: #fff; margin-bottom: 0.4rem; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; padding: 0 0.25rem;">
+          <div class="demo-report-section-header" style="font-size: 0.88rem; font-weight: 700; margin-bottom: 0.4rem; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; padding: 0 0.25rem;">
             <div style="display: flex; align-items: center; gap: 0.45rem;">
               <span>📋</span>
               <span>Question-by-Question Breakdown (${effectiveAnswers.length} Questions)</span>
             </div>
-            <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: 500;">Multi-Pillar Rubric Scoring</span>
+            <span class="demo-report-muted" style="font-size: 0.72rem; font-weight: 500;">Multi-Pillar Rubric Scoring</span>
           </div>
 
-          <div style="display: grid; grid-template-columns: repeat(${Math.max(1, effectiveAnswers.length)}, 1fr); gap: 0.75rem; flex: 1 1 auto; min-height: 0;">
+          <div class="demo-report-breakdown-grid" style="display: grid; grid-template-columns: repeat(${Math.max(1, effectiveAnswers.length)}, 1fr); gap: 0.75rem; flex: 1 1 auto; min-height: 0;">
             ${effectiveAnswers.map((ans, i) => {
               const e = ans.evaluation || { overallScore: 0, metrics: { correctness: 0, depth: 0, clarity: 0, examples: 0 } };
-              const borderCol = ['#0ea5e9', '#8b5cf6', '#10b981'][i] || '#0ea5e9';
+              const borderCol = ['#0284c7', '#7c3aed', '#059669'][i] || '#0284c7';
               
               // Pick personalized coaching tip
               const tipText = (e.coachingTips && e.coachingTips[0]?.action && !e.coachingTips[0].action.includes('cut p99 from'))
                 ? e.coachingTips[0].action
                 : DEFAULT_COACHING_TIPS[i] || 'Structure past experiences strictly using Situation -> Task -> Action -> Result.';
 
-              const scoreCol = e.overallScore >= 80 ? '#10b981' : e.overallScore >= 60 ? '#f59e0b' : '#ef4444';
+              const scoreCol = e.overallScore >= 80 ? '#059669' : e.overallScore >= 60 ? '#d97706' : '#dc2626';
 
               return `
-                <div class="glass-card" style="padding: 0.75rem 0.95rem; border-top: 3px solid ${borderCol}; border-radius: var(--radius-md); display: flex; flex-direction: column; justify-content: space-between; min-height: 0; overflow: hidden; background: rgba(15, 23, 42, 0.75); border-left: 1px solid rgba(255,255,255,0.07); border-right: 1px solid rgba(255,255,255,0.07); border-bottom: 1px solid rgba(255,255,255,0.07);">
+                <div class="glass-card demo-report-question-card" style="padding: 0.75rem 0.95rem; border-top: 3px solid ${borderCol}; border-radius: var(--radius-md); display: flex; flex-direction: column; justify-content: space-between; min-height: 0; overflow: hidden;">
                   <div>
                     <!-- Question Title & Score Badge -->
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
                       <div style="display: flex; align-items: center; gap: 0.45rem; overflow: hidden; flex: 1; padding-right: 0.5rem;">
-                        <span style="width: 22px; height: 22px; border-radius: 6px; background: ${borderCol}22; border: 1px solid ${borderCol}55; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.72rem; color: ${borderCol}; flex-shrink: 0;">
+                        <span style="width: 22px; height: 22px; border-radius: 6px; background: ${borderCol}1a; border: 1px solid ${borderCol}55; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.72rem; color: ${borderCol}; flex-shrink: 0;">
                           ${i + 1}
                         </span>
-                        <span style="font-weight: 700; color: #fff; font-size: 0.84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${ans.question}">${ans.question}</span>
+                        <span class="demo-report-question-title" style="font-weight: 700; font-size: 0.84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${ans.question}">${ans.question}</span>
                       </div>
                       <div style="background: ${scoreCol}18; border: 1px solid ${scoreCol}55; padding: 0.18rem 0.55rem; border-radius: 9999px; display: flex; align-items: baseline; gap: 2px; flex-shrink: 0;">
                         <span style="font-size: 0.95rem; font-weight: 800; color: ${scoreCol}; line-height: 1;">${e.overallScore}</span>
-                        <span style="font-size: 0.58rem; color: var(--text-muted); font-weight: 600;">/100</span>
+                        <span class="demo-report-muted" style="font-size: 0.58rem; font-weight: 600;">/100</span>
                       </div>
                     </div>
 
                     <!-- Spoken Transcript Excerpt -->
-                    <div style="background: rgba(0,0,0,0.35); border-left: 2.5px solid ${borderCol}; padding: 0.35rem 0.6rem; border-radius: 4px; font-size: 0.74rem; color: #cbd5e1; margin-bottom: 0.45rem; font-style: italic; max-height: 44px; line-height: 1.35; overflow-y: auto;">
+                    <div class="demo-report-answer-quote" style="border-left: 2.5px solid ${borderCol}; padding: 0.4rem 0.65rem; border-radius: 6px; font-size: 0.74rem; margin-bottom: 0.45rem; font-style: italic; max-height: 46px; line-height: 1.38; overflow-y: auto;">
                       "${ans.answerText.length > 130 ? ans.answerText.slice(0, 130) + '...' : ans.answerText}"
                     </div>
 
                     <!-- 4-Pillar Sub-Scores Grid -->
                     <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.3rem; margin-bottom: 0.35rem;">
                       ${[
-                        { label: 'Correct', val: e.metrics.correctness, col: '#38bdf8' },
-                        { label: 'Depth', val: e.metrics.depth, col: '#a78bfa' },
-                        { label: 'Clarity', val: e.metrics.clarity, col: '#34d399' },
-                        { label: 'Example', val: e.metrics.examples, col: '#fbbf24' }
+                        { label: 'Correct', val: e.metrics.correctness, tone: 'blue' },
+                        { label: 'Depth', val: e.metrics.depth, tone: 'purple' },
+                        { label: 'Clarity', val: e.metrics.clarity, tone: 'emerald' },
+                        { label: 'Example', val: e.metrics.examples, tone: 'amber' }
                       ].map(s => `
-                        <div style="text-align: center; padding: 0.25rem 0.15rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 6px;">
-                          <div style="font-size: 0.92rem; font-weight: 800; color: ${s.col}; line-height: 1.1;">${s.val}</div>
-                          <div style="font-size: 0.6rem; color: var(--text-muted); margin-top: 1px; font-weight: 500;">${s.label}</div>
+                        <div class="demo-report-pillar-box" style="text-align: center; padding: 0.25rem 0.15rem; border-radius: 6px;">
+                          <div class="demo-report-tone-${s.tone}" style="font-size: 0.92rem; font-weight: 800; line-height: 1.1;">${s.val}</div>
+                          <div class="demo-report-muted" style="font-size: 0.6rem; margin-top: 1px; font-weight: 600;">${s.label}</div>
                         </div>
                       `).join('')}
                     </div>
                   </div>
 
                   <!-- Actionable Coaching Tip -->
-                  <div style="border-top: 1px solid rgba(255,255,255,0.07); padding-top: 0.35rem; display: flex; align-items: flex-start; gap: 0.35rem;">
-                    <span style="font-size: 0.66rem; color: #38bdf8; font-weight: 800; white-space: nowrap;">💡 TIP:</span>
-                    <span style="font-size: 0.72rem; color: var(--text-secondary); line-height: 1.35;">${tipText}</span>
+                  <div class="demo-report-tip-row" style="padding-top: 0.35rem; display: flex; align-items: flex-start; gap: 0.35rem;">
+                    <span class="demo-report-tip-label" style="font-size: 0.66rem; font-weight: 800; white-space: nowrap;">💡 TIP:</span>
+                    <span class="demo-report-tip-text" style="font-size: 0.72rem; line-height: 1.35;">${tipText}</span>
                   </div>
                 </div>
               `;
@@ -1848,18 +1848,18 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
         </div>
 
         <!-- 4. HORIZONTAL FULL-SCALE INTERVIEW MASTERY BANNER -->
-        <div class="glass-card" style="padding: 0.85rem 1.4rem; border: 1.5px solid rgba(99,102,241,0.45); background: linear-gradient(135deg, rgba(99,102,241,0.15) 0%, rgba(14,165,233,0.1) 100%); flex-shrink: 0; display: flex; flex-direction: column; gap: 0.55rem; border-radius: var(--radius-md); box-shadow: 0 8px 30px -8px rgba(99,102,241,0.25);">
+        <div class="glass-card demo-report-cta-banner" style="padding: 0.85rem 1.4rem; flex-shrink: 0; display: flex; flex-direction: column; gap: 0.55rem; border-radius: var(--radius-md);">
           
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 1.25rem;">
             <!-- Left: Headline & Description -->
             <div style="display: flex; align-items: center; gap: 0.85rem; flex: 1; text-align: left;">
               <div style="font-size: 2rem; flex-shrink: 0;">🚀</div>
               <div>
-                <h2 style="font-size: 1.18rem; font-weight: 800; color: #fff; margin: 0 0 0.15rem; letter-spacing: -0.015em;">
+                <h2 class="demo-report-cta-title" style="font-size: 1.18rem; font-weight: 800; margin: 0 0 0.15rem; letter-spacing: -0.015em;">
                   Ready for Full-Scale Interview Mastery?
                 </h2>
-                <p style="font-size: 0.8rem; color: var(--text-secondary); margin: 0; line-height: 1.4; max-width: 740px;">
-                  Create an account to unlock <strong style="color: #fff;">in-depth rubric breakdowns</strong>, practice across <strong style="color: #fff;">multiple roles</strong> (Full Stack, Data Science, Product, HR), experience <strong style="color: #fff;">adaptive follow-up questions</strong>, and get resume-tailored practice sessions.
+                <p class="demo-report-cta-desc" style="font-size: 0.8rem; margin: 0; line-height: 1.4; max-width: 740px;">
+                  Create an account to unlock <strong>in-depth rubric breakdowns</strong>, practice across <strong>multiple roles</strong> (Full Stack, Data Science, Product, HR), experience <strong>adaptive follow-up questions</strong>, and get resume-tailored practice sessions.
                 </p>
               </div>
             </div>
@@ -1874,14 +1874,14 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
                 </svg>
                 Sign In / Register Free
               </button>
-              <button type="button" id="demo-home-btn" style="background: none; border: none; color: var(--text-muted); font-size: 0.8rem; cursor: pointer; text-decoration: underline; padding: 0.15rem;">
+              <button type="button" id="demo-home-btn" class="demo-report-muted" style="background: none; border: none; font-size: 0.8rem; cursor: pointer; text-decoration: underline; padding: 0.15rem;">
                 ← Back to Main Home
               </button>
             </div>
           </div>
 
           <!-- Bottom: 5 Horizontal Features Strip -->
-          <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 0.45rem; gap: 0.5rem;">
+          <div class="demo-report-features-strip" style="display: flex; justify-content: space-between; align-items: center; padding-top: 0.45rem; gap: 0.5rem; flex-wrap: wrap;">
             ${[
               { icon: '🎭', label: '10+ Specialized Roles' },
               { icon: '📊', label: 'Human-Calibrated Rubrics' },
@@ -1889,7 +1889,7 @@ export function renderDemoInterview(container, onSignUp, onGoHome, options = {})
               { icon: '🎯', label: 'Adaptive Follow-Ups' },
               { icon: '📈', label: 'Progress Tracking' }
             ].map(f => `
-              <div style="display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.76rem; color: var(--text-secondary); font-weight: 600; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); padding: 0.24rem 0.65rem; border-radius: 9999px;">
+              <div class="demo-report-feature-pill" style="display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.76rem; font-weight: 600; padding: 0.24rem 0.65rem; border-radius: 9999px;">
                 <span style="font-size: 0.95rem;">${f.icon}</span>
                 <span>${f.label}</span>
               </div>

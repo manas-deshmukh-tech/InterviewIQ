@@ -456,37 +456,37 @@ export function renderAppLayout(container, {
                       </tr>
 
                       <!-- Expandable Attempt Selector Sub-Row -->
-                      <tr id="attempts-drawer-${series.id}" class="attempts-drawer-row" style="display: none; background: rgba(0, 0, 0, 0.22); border-bottom: 1px solid rgba(255, 255, 255, 0.08);">
+                      <tr id="attempts-drawer-${series.id}" class="attempts-drawer-row" style="display: none;">
                         <td colspan="6" style="padding: 1rem 1.25rem 1.25rem;">
-                          <div style="background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1rem 1.25rem;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid rgba(255, 255, 255, 0.05); flex-wrap: wrap; gap: 0.5rem;">
-                              <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-main); display: flex; align-items: center; gap: 0.5rem;">
+                          <div class="attempts-drawer-card" style="border-radius: var(--radius-md); padding: 1rem 1.25rem;">
+                            <div class="attempts-drawer-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; padding-bottom: 0.5rem; flex-wrap: wrap; gap: 0.5rem;">
+                              <div class="attempts-drawer-title" style="font-size: 0.82rem; font-weight: 700; display: flex; align-items: center; gap: 0.5rem;">
                                 <span>Series Attempt History</span>
-                                <span class="badge" style="background: rgba(255, 255, 255, 0.06); color: var(--text-muted); font-size: 0.68rem;">${series.totalAttempts} Total Attempts (Chronological)</span>
+                                <span class="badge attempts-drawer-badge" style="font-size: 0.68rem;">${series.totalAttempts} Total Attempts (Chronological)</span>
                               </div>
-                              <span style="font-size: 0.72rem; color: var(--text-muted);">Select any historical attempt to review its original report</span>
+                              <span class="attempts-drawer-subtext" style="font-size: 0.72rem;">Select any historical attempt to review its original report</span>
                             </div>
 
                             <div style="display: flex; flex-direction: column; gap: 0.5rem;">
                               ${series.attempts.map((att) => {
                                 const isLatest = att.isLatest;
                                 const attScore = getSessionScore(att);
-                                const attScoreColor = attScore >= 80 ? '#10b981' : (attScore >= 60 ? '#f59e0b' : '#ef4444');
+                                const attScoreColor = attScore >= 80 ? '#059669' : (attScore >= 60 ? '#d97706' : '#dc2626');
                                 const attDateStr = new Date(att.date || att.created_at || att.report?.date || 0).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
                                 const attWpm = att.metrics?.avgPaceWpm ?? att.report?.metrics?.avgPaceWpm ?? null;
                                 const attWpmLabel = (typeof attWpm === 'number' && attWpm > 0) ? `${attWpm} WPM` : '—';
                                 const attFillers = att.metrics?.fillerWordsCount ?? att.report?.metrics?.fillerWordsCount ?? 0;
 
                                 return `
-                                  <div class="attempt-item-card" style="display: flex; justify-content: space-between; align-items: center; padding: 0.65rem 0.9rem; background: ${isLatest ? 'rgba(99, 102, 241, 0.08)' : 'rgba(255, 255, 255, 0.015)'}; border: 1px solid ${isLatest ? 'rgba(99, 102, 241, 0.3)' : 'rgba(255, 255, 255, 0.04)'}; border-radius: var(--radius-sm); transition: background 0.15s; flex-wrap: wrap; gap: 0.5rem;">
+                                  <div class="attempt-item-card ${isLatest ? 'is-latest' : ''}" style="display: flex; justify-content: space-between; align-items: center; padding: 0.65rem 0.9rem; border-radius: var(--radius-sm); transition: background 0.15s, border-color 0.15s; flex-wrap: wrap; gap: 0.5rem;">
                                     <div style="display: flex; align-items: center; gap: 0.65rem;">
-                                      <span style="font-weight: 700; font-size: 0.85rem; color: var(--text-main);">${att.displayLabel}</span>
+                                      <span class="attempt-item-label" style="font-weight: 700; font-size: 0.85rem;">${att.displayLabel}</span>
                                       ${isLatest ? `<span class="badge badge-emerald" style="font-size: 0.65rem; padding: 0.12rem 0.45rem;">Latest</span>` : ''}
-                                      <span style="font-size: 0.75rem; color: var(--text-muted);">• ${attDateStr}</span>
+                                      <span class="attempts-drawer-subtext" style="font-size: 0.75rem;">• ${attDateStr}</span>
                                     </div>
 
                                     <div style="display: flex; align-items: center; gap: 1.25rem;">
-                                      <div style="font-size: 0.78rem; color: var(--text-secondary);">
+                                      <div class="attempt-item-metrics" style="font-size: 0.78rem;">
                                         ${attWpmLabel} • ${attFillers} fillers
                                       </div>
                                       <div style="font-weight: 800; font-size: 0.92rem; color: ${attScoreColor}; min-width: 45px; text-align: right;">
