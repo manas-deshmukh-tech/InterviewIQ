@@ -77,6 +77,15 @@ def _init_mysql_engine(database_name: str):
     encoded_pw = quote_plus(DB_PASSWORD) if DB_PASSWORD else ""
     url = f"mysql+pymysql://{DB_USER}:{encoded_pw}@{DB_HOST}:{DB_PORT}/{database_name}?charset=utf8mb4"
 
+    connect_args: Dict[str, Any] = {}
+    db_ssl_ca = os.getenv("DB_SSL_CA", "").strip()
+    db_ssl_required = os.getenv("DB_SSL_REQUIRED", "false").lower() in ("true", "1", "yes")
+    if db_ssl_ca:
+        connect_args["ssl"] = {"ca": db_ssl_ca}
+    elif db_ssl_required:
+        import ssl
+        connect_args["ssl"] = ssl.create_default_context()
+
     return create_engine(
         url,
         poolclass=QueuePool,
@@ -84,7 +93,8 @@ def _init_mysql_engine(database_name: str):
         max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
         pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", "30")),
         pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "3600")),
-        pool_pre_ping=True
+        pool_pre_ping=True,
+        connect_args=connect_args,
     )
 
 

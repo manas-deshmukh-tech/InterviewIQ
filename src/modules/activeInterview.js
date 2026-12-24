@@ -1,6 +1,6 @@
 import { SpeechEngine } from './speechEngine.js';
 import { escapeHtml } from './dashboardAnalytics.js';
-import { getAuthHeaders } from './auth.js';
+import { getAuthHeaders, API_BASE } from './auth.js';
 import { SUPPORTED_SPEECH_LANGS } from './speechTranscriptNormalizer.js';
 import {
   evaluateAnswer,
@@ -1019,7 +1019,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       try {
         const authHeaders = getAuthHeaders();
         if (authHeaders?.Authorization) {
-          const uploadRes = await fetch(`/api/recordings/upload?interview_id=${encodeURIComponent(interviewId)}`, {
+          const uploadRes = await fetch(`${API_BASE}/recordings/upload?interview_id=${encodeURIComponent(interviewId)}`, {
             method: 'POST',
             headers: {
               Authorization: authHeaders.Authorization,
