@@ -10,6 +10,7 @@ Handles:
 import os
 import smtplib
 import ssl
+import httpx
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Optional
@@ -42,8 +43,29 @@ def get_smtp_config():
     }
 
 
+def get_resend_config():
+    """Reads Resend HTTPS email API configuration from environment variables."""
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    from_addr = (
+        os.getenv("RESEND_FROM", "").strip()
+        or os.getenv("SMTP_FROM", "").strip()
+        or "InterviewIQ <onboarding@resend.dev>"
+    )
+    return {
+        "api_key": api_key,
+        "from_addr": from_addr,
+    }
+
+
+def is_resend_configured() -> bool:
+    """Returns True if a Resend API key is configured."""
+    return bool(get_resend_config()["api_key"])
+
+
 def is_smtp_configured() -> bool:
-    """Returns True only if valid SMTP credentials are fully configured."""
+    """Returns True if Resend or valid SMTP credentials are fully configured."""
+    if is_resend_configured():
+        return True
     cfg = get_smtp_config()
     # Placeholder or empty check
     if not cfg["username"] or not cfg["password"]:
@@ -51,6 +73,84 @@ def is_smtp_configured() -> bool:
     if "your-email" in cfg["username"].lower() or "your-app-password" in cfg["password"].lower():
         return False
     return True
+
+
+def _send_via_resend(recipient_email: str, subject: str, plain_text: str, html_content: str) -> bool:
+    cfg = get_resend_config()
+    try:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {cfg['api_key']}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": cfg["from_addr"],
+                "to": [recipient_email],
+                "subject": subject,
+                "text": plain_text,
+                "html": html_content,
+            },
+            timeout=15.0,
+        )
+        if response.status_code >= 400:
+            raise SMTPDeliveryError(
+                f"Resend API rejected email delivery (HTTP {response.status_code})."
+            )
+        print(f"[SECURITY NOTIFICATION] Email '{subject}' dispatched to {recipient_email} via Resend HTTPS API")
+        return True
+    except SMTPDeliveryError:
+        raise
+    except httpx.TimeoutException as exc:
+        raise SMTPDeliveryError(f"Resend API request timed out: {exc}") from exc
+    except Exception as exc:
+        raise SMTPDeliveryError(f"Resend email delivery failed: {exc}") from exc
+
+
+def _send_via_smtp(recipient_email: str, subject: str, plain_text: str, html_content: str) -> bool:
+    cfg = get_smtp_config()
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = cfg["from_addr"]
+    msg["To"] = recipient_email
+    msg.attach(MIMEText(plain_text, "plain", "utf-8"))
+    msg.attach(MIMEText(html_content, "html", "utf-8"))
+
+    try:
+        context = ssl.create_default_context()
+        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=15) as server:
+            server.ehlo()
+            server.starttls(context=context)
+            server.ehlo()
+            server.login(cfg["username"], cfg["password"])
+            server.send_message(msg)
+
+        print(f"[SECURITY NOTIFICATION] Email '{subject}' dispatched to {recipient_email} via {cfg['host']}:{cfg['port']}")
+        return True
+    except smtplib.SMTPAuthenticationError as auth_err:
+        print(f"[SECURITY ALERT] SMTP Authentication failed for user '{cfg['username']}': {auth_err}")
+        raise SMTPDeliveryError(
+            "Gmail SMTP authentication failed. Please ensure a dedicated 16-character Google App Password is used."
+        ) from auth_err
+    except smtplib.SMTPConnectError as conn_err:
+        print(f"[SECURITY ALERT] SMTP Connection to {cfg['host']}:{cfg['port']} failed: {conn_err}")
+        raise SMTPDeliveryError(
+            f"Failed to connect to SMTP server {cfg['host']}:{cfg['port']}."
+        ) from conn_err
+    except Exception as exc:
+        print(f"[SECURITY ALERT] SMTP delivery error to {recipient_email}: {exc.__class__.__name__}: {exc}")
+        raise SMTPDeliveryError(f"Email delivery failed: {str(exc)}") from exc
+
+
+def _dispatch_email(recipient_email: str, subject: str, plain_text: str, html_content: str) -> bool:
+    if not is_smtp_configured():
+        print(f"[SECURITY ALERT] Email dispatch requested for {recipient_email}, but no email provider is configured.")
+        raise SMTPConfigurationError(
+            "Email service is not configured. Please configure RESEND_API_KEY or SMTP_USERNAME/SMTP_PASSWORD."
+        )
+    if is_resend_configured():
+        return _send_via_resend(recipient_email, subject, plain_text, html_content)
+    return _send_via_smtp(recipient_email, subject, plain_text, html_content)
 
 
 def render_otp_email_html(otp: str, user_name: Optional[str] = None) -> str:
@@ -140,28 +240,7 @@ def render_otp_email_html(otp: str, user_name: Optional[str] = None) -> str:
 
 
 def send_otp_email(recipient_email: str, otp: str, user_name: Optional[str] = None) -> bool:
-    """
-    Sends genuine 6-digit OTP to the user's email via Gmail SMTP with STARTTLS.
-    
-    Raises:
-        SMTPConfigurationError: If SMTP credentials are missing or unconfigured.
-        SMTPDeliveryError: If connection, authentication, or dispatch fails.
-    """
-    cfg = get_smtp_config()
-
-    if not is_smtp_configured():
-        print(f"[SECURITY ALERT] Email dispatch requested for {recipient_email}, but SMTP is not configured in backend/.env.")
-        raise SMTPConfigurationError(
-            "SMTP email service is not configured. Please configure SMTP_USERNAME and SMTP_PASSWORD in backend/.env."
-        )
-
-    # Construct RFC-compliant multipart email (Plain text + HTML)
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = "Your InterviewIQ Verification Code"
-    msg["From"] = cfg["from_addr"]
-    msg["To"] = recipient_email
-
-    # Plain-text fallback for non-HTML email clients
+    """Sends genuine 6-digit OTP to the user's email via Resend (if configured) or Gmail SMTP."""
     plain_text = (
         f"Hello {user_name or 'Candidate'},\n\n"
         f"Your InterviewIQ verification code is: {otp}\n\n"
@@ -169,40 +248,8 @@ def send_otp_email(recipient_email: str, otp: str, user_name: Optional[str] = No
         f"If you did not request this code, please disregard this message.\n\n"
         f"— The InterviewIQ Team"
     )
-    msg.attach(MIMEText(plain_text, "plain", "utf-8"))
-
-    # HTML rich content
     html_content = render_otp_email_html(otp, user_name)
-    msg.attach(MIMEText(html_content, "html", "utf-8"))
-
-    # Establish secure STARTTLS connection with Gmail SMTP
-    try:
-        context = ssl.create_default_context()
-        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=15) as server:
-            server.ehlo()
-            server.starttls(context=context)
-            server.ehlo()
-            server.login(cfg["username"], cfg["password"])
-            server.send_message(msg)
-            
-        print(f"[SECURITY NOTIFICATION] Verification OTP successfully dispatched to {recipient_email} via {cfg['host']}:{cfg['port']}")
-        return True
-
-    except smtplib.SMTPAuthenticationError as auth_err:
-        print(f"[SECURITY ALERT] SMTP Authentication failed for user '{cfg['username']}': {auth_err}")
-        raise SMTPDeliveryError(
-            "Gmail SMTP authentication failed. Please ensure a dedicated 16-character Google App Password is used."
-        ) from auth_err
-
-    except smtplib.SMTPConnectError as conn_err:
-        print(f"[SECURITY ALERT] SMTP Connection to {cfg['host']}:{cfg['port']} failed: {conn_err}")
-        raise SMTPDeliveryError(
-            f"Failed to connect to SMTP server {cfg['host']}:{cfg['port']}."
-        ) from conn_err
-
-    except Exception as exc:
-        print(f"[SECURITY ALERT] SMTP delivery error to {recipient_email}: {exc.__class__.__name__}: {exc}")
-        raise SMTPDeliveryError(f"Email delivery failed: {str(exc)}") from exc
+    return _dispatch_email(recipient_email, "Your InterviewIQ Verification Code", plain_text, html_content)
 
 
 def render_password_reset_email_html(otp: str, user_name: Optional[str] = None) -> str:
@@ -292,21 +339,7 @@ def render_password_reset_email_html(otp: str, user_name: Optional[str] = None) 
 
 
 def send_password_reset_email(recipient_email: str, otp: str, user_name: Optional[str] = None) -> bool:
-    """
-    Sends a 5-minute single-use password reset OTP to the user's email via Gmail SMTP with STARTTLS.
-    """
-    cfg = get_smtp_config()
-
-    if not is_smtp_configured():
-        raise SMTPConfigurationError(
-            "SMTP email service is not configured. Please configure SMTP_USERNAME and SMTP_PASSWORD in backend/.env."
-        )
-
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = "Reset Your InterviewIQ Password"
-    msg["From"] = cfg["from_addr"]
-    msg["To"] = recipient_email
-
+    """Sends a 5-minute single-use password reset OTP via Resend (if configured) or Gmail SMTP."""
     plain_text = (
         f"Hello {user_name or 'Candidate'},\n\n"
         f"Your InterviewIQ password reset code is: {otp}\n\n"
@@ -314,30 +347,6 @@ def send_password_reset_email(recipient_email: str, otp: str, user_name: Optiona
         f"If you did not request a password reset, please disregard this message.\n\n"
         f"— The InterviewIQ Security Team"
     )
-    msg.attach(MIMEText(plain_text, "plain", "utf-8"))
     html_content = render_password_reset_email_html(otp, user_name)
-    msg.attach(MIMEText(html_content, "html", "utf-8"))
-
-    try:
-        context = ssl.create_default_context()
-        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=15) as server:
-            server.ehlo()
-            server.starttls(context=context)
-            server.ehlo()
-            server.login(cfg["username"], cfg["password"])
-            server.send_message(msg)
-
-        print(f"[SECURITY NOTIFICATION] Password reset OTP successfully dispatched to {recipient_email}")
-        return True
-
-    except smtplib.SMTPAuthenticationError as auth_err:
-        raise SMTPDeliveryError(
-            "Gmail SMTP authentication failed. Please ensure a dedicated Google App Password is used."
-        ) from auth_err
-    except smtplib.SMTPConnectError as conn_err:
-        raise SMTPDeliveryError(
-            f"Failed to connect to SMTP server {cfg['host']}:{cfg['port']}."
-        ) from conn_err
-    except Exception as exc:
-        raise SMTPDeliveryError(f"Email delivery failed: {str(exc)}") from exc
+    return _dispatch_email(recipient_email, "Reset Your InterviewIQ Password", plain_text, html_content)
 
