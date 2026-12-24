@@ -956,7 +956,7 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     }
   }
 
-  function finishInterviewRound() {
+  async function finishInterviewRound() {
     if (isFinishing) return;
     isFinishing = true;
 
@@ -1012,6 +1012,28 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
     // Standardized Scoring: Content score is the primary overall score. Visual telemetry is kept separate.
     const overallScore = hasAttemptedAnswers ? contentAvg : 0;
     const authenticAudioUrl = roundAnswers.map(a => a.telemetry?.audioUrl).filter(Boolean).pop() || null;
+    let uploadedRecording = null;
+    if (setupConfig.saveRecording && speechEngine?.recordedAudioBlob && typeof fetch === 'function') {
+      try {
+        const token = typeof localStorage !== 'undefined' ? localStorage.getItem('interviewiq_token') : null;
+        if (token) {
+          const uploadRes = await fetch(`/api/recordings/upload?interview_id=${encodeURIComponent(interviewId)}`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': speechEngine.recordedAudioBlob.type || 'audio/webm'
+            },
+            body: speechEngine.recordedAudioBlob
+          });
+          if (uploadRes.ok) {
+            const uploadJson = await uploadRes.json();
+            uploadedRecording = uploadJson?.recording || null;
+          }
+        }
+      } catch (e) {
+        console.warn('Recording upload failed; keeping local blob fallback:', e);
+      }
+    }
 
     const finalInterviewReport = {
       id: interviewId,
@@ -1034,6 +1056,10 @@ export function renderActiveInterview(container, setupConfig, currentUser, onFin
       attemptLabel: setupConfig.attemptLabel || (setupConfig.attemptNumber ? `Attempt ${setupConfig.attemptNumber}` : 'Attempt 1'),
       recordingOptIn: setupConfig.saveRecording,
       audioUrl: authenticAudioUrl,
+      recordingId: uploadedRecording?.id || null,
+      recordingStatus: uploadedRecording?.status || null,
+      recordingExpiresAt: uploadedRecording?.expiresAt || null,
+      recordingDownloadUrl: uploadedRecording?.downloadUrl || null,
       overallScore: overallScore,
       contentScore: contentAvg,
       proctoring: proctoringSummary,

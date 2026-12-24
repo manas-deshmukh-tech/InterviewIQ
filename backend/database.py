@@ -523,6 +523,28 @@ def _init_db_body(conn: UnifiedConnection):
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS interview_recordings (
+                id VARCHAR(128) NOT NULL,
+                interview_id VARCHAR(64) NOT NULL,
+                user_id VARCHAR(64) NOT NULL,
+                storage_path TEXT NULL,
+                mime_type VARCHAR(100) NULL,
+                file_size BIGINT NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'available',
+                created_at VARCHAR(35) NOT NULL,
+                expires_at VARCHAR(35) NOT NULL,
+                deleted_at VARCHAR(35) NULL,
+                PRIMARY KEY (id),
+                INDEX idx_recordings_user_interview (user_id, interview_id),
+                INDEX idx_recordings_status_expires (status, expires_at),
+                CONSTRAINT fk_recordings_user FOREIGN KEY (user_id)
+                    REFERENCES users (id)
+                    ON DELETE CASCADE
+                    ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS interview_focus_events (
                 id VARCHAR(128) NOT NULL,
                 user_id VARCHAR(64) NULL,
@@ -715,6 +737,22 @@ def _init_db_body(conn: UnifiedConnection):
                 created_at TEXT NOT NULL,
                 completed_at TEXT,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS interview_recordings (
+                id TEXT PRIMARY KEY,
+                interview_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                storage_path TEXT,
+                mime_type TEXT,
+                file_size INTEGER,
+                status TEXT NOT NULL DEFAULT 'available',
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                deleted_at TEXT,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
 
