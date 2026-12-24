@@ -177,6 +177,13 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
   // Authentic Audio Recording verification:
   // Only accept non-empty string URLs starting with http, https, blob, or data
   const candidateAudioUrl = report?.audioUrl || answers.map(a => a.telemetry?.audioUrl || a.audioUrl).filter(u => typeof u === 'string' && u.length > 0 && /^(https?|blob|data):/i.test(u)).pop() || null;
+  const recordingExpiresAtMs = report?.recordingExpiresAt ? Date.parse(report.recordingExpiresAt) : NaN;
+  const isRecordingExpired = report?.recordingStatus === 'expired' || (Number.isFinite(recordingExpiresAtMs) && Date.now() >= recordingExpiresAtMs);
+  const hasServerRecording = Boolean(report?.recordingId && !isRecordingExpired);
+  const canDownloadRecording = !isRecordingExpired && (hasServerRecording || Boolean(candidateAudioUrl));
+  const recordingExpiryLabel = Number.isFinite(recordingExpiresAtMs)
+    ? new Date(recordingExpiresAtMs).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : '48 hours after saving';
   const candidateAudioMimeType = report?.audioMimeType || answers.map(a => a.telemetry?.audioMimeType || a.audioMimeType).filter(Boolean).pop() || '';
   const revokeReportAudioUrls = () => {
     if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return;
@@ -499,7 +506,11 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
           </div>
 
           <div class="iq-report-no-print" style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
-            ${candidateAudioUrl ? `
+            ${isRecordingExpired ? `
+              <button type="button" id="recording-expired-btn" class="btn btn-secondary" disabled style="opacity: 0.65; cursor: not-allowed; display: inline-flex; align-items: center; gap: 6px;" title="Recordings are automatically deleted after 48 hours">
+                Recording expired
+              </button>
+            ` : (canDownloadRecording ? `
               <button type="button" id="download-audio-btn" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px;">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 Download Voice Recording
@@ -509,7 +520,7 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 Voice Recording Unavailable
               </button>
-            ` : '')}
+            ` : ''))}
 
             <button type="button" id="print-report-btn" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px;">
               🖨️ Print / Save PDF
@@ -520,6 +531,13 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
             </button>
           </div>
         </div>
+
+        ${canDownloadRecording ? `
+          <div id="recording-retention-notice" class="glass-card iq-report-no-print" style="padding: 0.65rem 1rem; margin-bottom: 1rem; font-size: 0.82rem; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+            <span>⏳ Your recording will be automatically deleted after 48 hours. Download it before then if you want to keep it.</span>
+            <span style="font-weight: 600; color: var(--text-muted);">Expires: ${escapeHtml(recordingExpiryLabel)}</span>
+          </div>
+        ` : ''}
 
         ${syncState.syncStatus === 'saving' || syncState.syncStatus === 'retrying' ? `
           <div id="feedback-save-status-banner" class="glass-card iq-report-save-banner is-pending iq-report-no-print" role="status" aria-live="polite">
@@ -991,16 +1009,42 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
     }
 
     const downloadAudioBtn = container.querySelector('#download-audio-btn');
-    if (downloadAudioBtn && candidateAudioUrl) {
-      downloadAudioBtn.addEventListener('click', () => {
+    if (downloadAudioBtn && canDownloadRecording) {
+      downloadAudioBtn.addEventListener('click', async () => {
         try {
-          const a = document.createElement('a');
-          a.href = candidateAudioUrl;
-          const ext = getAudioFileExtension(candidateAudioMimeType);
-          a.download = `${report.category || 'interview'}_recording.${ext}`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
+          if (hasServerRecording && typeof fetch === 'function') {
+            const token = typeof localStorage !== 'undefined' ? localStorage.getItem('interviewiq_token') : null;
+            const res = await fetch(report.recordingDownloadUrl || `/api/recordings/${report.recordingId}/download`, {
+              headers: token ? { Authorization: `Bearer ${token}` } : {}
+            });
+            if (res.status === 410) {
+              downloadAudioBtn.disabled = true;
+              downloadAudioBtn.textContent = 'Recording expired';
+              return;
+            }
+            if (res.ok) {
+              const blob = await res.blob();
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              const ext = getAudioFileExtension(candidateAudioMimeType);
+              a.download = `${report.category || 'interview'}_recording.${ext}`;
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+              return;
+            }
+          }
+          if (candidateAudioUrl) {
+            const a = document.createElement('a');
+            a.href = candidateAudioUrl;
+            const ext = getAudioFileExtension(candidateAudioMimeType);
+            a.download = `${report.category || 'interview'}_recording.${ext}`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          }
         } catch (e) {
           console.warn('Audio download execution error:', e);
         }

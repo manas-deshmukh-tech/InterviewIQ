@@ -8,7 +8,10 @@ Hardened FastAPI server featuring:
 - Resource ownership validation on all sensitive endpoints
 """
 
-from fastapi import FastAPI, HTTPException, Query, Depends, Header, status
+from contextlib import asynccontextmanager
+import asyncio
+from fastapi import FastAPI, HTTPException, Query, Depends, Header, status, Request
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Dict, Any, Optional
@@ -24,15 +27,44 @@ import ai_service
 import question_bank as qb
 import dashboard_analytics as da
 import preparation_roadmap as prep_roadmap
+import recording_retention
 from nlp_analyzer import NLPInterviewAnalyzer
 
 # Initialize SQLite database schema
 db.init_db()
 
+
+async def _recording_cleanup_loop(interval_seconds: int):
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            await asyncio.to_thread(recording_retention.cleanup_expired_recordings, db.get_connection)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await asyncio.to_thread(recording_retention.cleanup_expired_recordings, db.get_connection)
+    interval = max(60, int(os.getenv("INTERVIEWIQ_CLEANUP_INTERVAL_SECONDS", "900")))
+    cleanup_task = asyncio.create_task(_recording_cleanup_loop(interval))
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
+
+
 app = FastAPI(
     title="InterviewIQ Secured Backend",
     description="Full-Stack FastAPI backend with JWT Authentication, Bcrypt, and Data Science NLP Engine",
-    version="2.1.0"
+    version="2.1.0",
+    lifespan=lifespan,
 )
 
 # Enable CORS for configured trusted frontend origins
@@ -2243,6 +2275,88 @@ def calculate_candidate_trends(
             "readinessStatus": "Interview Ready" if avg_score >= 80 else ("Progressing" if avg_score >= 65 else "Foundational")
         }
     }
+
+
+@app.post("/api/recordings/upload")
+async def upload_interview_recording(
+    request: Request,
+    interview_id: str = Query(..., min_length=1, max_length=64),
+    current_user: dict = Depends(sec.get_current_user),
+):
+    content = await request.body()
+    if not content:
+        raise HTTPException(status_code=400, detail="Recording file is empty.")
+    if len(content) > recording_retention.MAX_RECORDING_BYTES:
+        raise HTTPException(status_code=413, detail="Recording file exceeds maximum allowed size (50 MiB).")
+
+    conn = db.get_connection()
+    try:
+        meta = recording_retention.save_recording_file(
+            conn,
+            user_id=current_user["id"],
+            interview_id=interview_id,
+            content_bytes=content,
+            mime_type=request.headers.get("content-type") or "audio/webm",
+        )
+        return {
+            "success": True,
+            "recording": {
+                **meta,
+                "downloadUrl": f"/api/recordings/{meta['id']}/download",
+            },
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    finally:
+        conn.close()
+
+
+@app.get("/api/recordings/by-interview/{interview_id}")
+def get_recording_status_by_interview(
+    interview_id: str,
+    current_user: dict = Depends(sec.get_current_user),
+):
+    conn = db.get_connection()
+    try:
+        row = recording_retention.get_recording_by_interview(conn, interview_id, current_user["id"])
+        if not row:
+            return {"success": True, "recording": None}
+        return {"success": True, "recording": recording_retention.serialize_recording_metadata(row)}
+    finally:
+        conn.close()
+
+
+@app.get("/api/recordings/{recording_id}/download")
+def download_interview_recording(
+    recording_id: str,
+    current_user: dict = Depends(sec.get_current_user),
+):
+    conn = db.get_connection()
+    try:
+        row = recording_retention.get_recording_by_id(conn, recording_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Recording not found.")
+        if row["user_id"] != current_user["id"]:
+            raise HTTPException(status_code=403, detail="Access denied: you do not own this recording.")
+        if recording_retention.is_recording_expired(row):
+            raise HTTPException(
+                status_code=410,
+                detail="Recording expired. Recordings are automatically deleted after 48 hours.",
+            )
+        storage_path = row.get("storage_path")
+        if not storage_path or not os.path.isfile(storage_path):
+            raise HTTPException(
+                status_code=410,
+                detail="Recording file is no longer available.",
+            )
+        ext = os.path.splitext(storage_path)[1] or ".webm"
+        return FileResponse(
+            path=storage_path,
+            media_type=row.get("mime_type") or "audio/webm",
+            filename=f"interview_recording_{row['interview_id']}{ext}",
+        )
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":
