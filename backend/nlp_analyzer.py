@@ -4,6 +4,7 @@ Performs question-relevance validation, semantic concept expansion,
 lexical diversity, STAR framework classification, tone profiling, and metric extraction.
 """
 
+import os
 import re
 import math
 import difflib
@@ -57,13 +58,24 @@ CONCEPT_SYNONYMS = {
     'reliable': {'reliable', 'reliability', 'guarantee', 'guarantees', 'guaranteed', 'delivery', 'in-order', 'assurance'}
 }
 
-# Optional deep neural embedding support if sentence-transformers is installed
+# Optional deep neural embedding support (lazy-loaded to avoid startup OOM on 512MB instances)
 _neural_model = None
-try:
-    from sentence_transformers import SentenceTransformer
-    _neural_model = SentenceTransformer('all-MiniLM-L6-v2')
-except Exception:
-    _neural_model = None
+_neural_model_load_attempted = False
+
+
+def _get_neural_model():
+    global _neural_model, _neural_model_load_attempted
+    if os.getenv("DISABLE_NEURAL_NLP", "false").strip().lower() in ("true", "1", "yes"):
+        return None
+    if _neural_model_load_attempted:
+        return _neural_model
+    _neural_model_load_attempted = True
+    try:
+        from sentence_transformers import SentenceTransformer
+        _neural_model = SentenceTransformer('all-MiniLM-L6-v2')
+    except Exception:
+        _neural_model = None
+    return _neural_model
 
 
 class NLPInterviewAnalyzer:
@@ -476,9 +488,10 @@ class NLPInterviewAnalyzer:
         except Exception:
             cos_sim = 0.0
 
-        if _neural_model is not None:
+        neural_model = _get_neural_model()
+        if neural_model is not None:
             try:
-                emb = _neural_model.encode([candidate_text, ref_text])
+                emb = neural_model.encode([candidate_text, ref_text])
                 neural_sim = float(cosine_similarity([emb[0]], [emb[1]])[0][0])
                 cos_sim = max(cos_sim, neural_sim)
             except Exception:
