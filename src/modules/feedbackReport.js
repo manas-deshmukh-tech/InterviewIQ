@@ -1,6 +1,6 @@
 import confetti from 'canvas-confetti';
 import { escapeHtml } from './dashboardAnalytics.js';
-import { interviewStore, getAuthHeaders } from './auth.js';
+import { interviewStore, getAuthHeaders, API_BASE } from './auth.js';
 import { resolveTargetInterviewRole } from './interviewSetup.js';
 import { getSessionScore } from './interviewGrouping.js';
 import { fetchInterviewFocusEvents, renderFocusMonitoringSectionHtml } from './focusMonitor.js';
@@ -1014,7 +1014,11 @@ export function renderFeedbackReport(container, rawReport, onReturnHome, onRetak
         try {
           if (hasServerRecording && typeof fetch === 'function') {
             const authHeaders = getAuthHeaders();
-            const res = await fetch(report.recordingDownloadUrl || `/api/recordings/${report.recordingId}/download`, {
+            const rawDownloadUrl = report.recordingDownloadUrl || `/api/recordings/${report.recordingId}/download`;
+            const resolvedDownloadUrl = rawDownloadUrl.startsWith('/api/')
+              ? `${API_BASE}${rawDownloadUrl.slice(4)}`
+              : rawDownloadUrl;
+            const res = await fetch(resolvedDownloadUrl, {
               headers: authHeaders?.Authorization ? { Authorization: authHeaders.Authorization } : {}
             });
             if (res.status === 410) {
