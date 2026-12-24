@@ -1094,68 +1094,69 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
     return `
       <div class="fade-in">
         
-        <div class="glass-card" style="padding: 2.25rem; margin-bottom: 2rem; border-radius: var(--radius-lg); text-align: center; border: 1.5px solid rgba(16,185,129,0.35); background: linear-gradient(180deg, rgba(16,185,129,0.06) 0%, rgba(15,23,42,0.6) 100%);">
+        <div class="glass-card setup-ready-card" style="padding: 2.25rem; margin-bottom: 2rem; border-radius: var(--radius-lg); text-align: center;">
           
-          <div style="width: 72px; height: 72px; border-radius: 50%; background: linear-gradient(135deg, rgba(16,185,129,0.2) 0%, rgba(2,132,199,0.2) 100%); border: 2px solid rgba(16,185,129,0.5); display: flex; align-items: center; justify-content: center; font-size: 2.2rem; margin: 0 auto 1.25rem; box-shadow: 0 0 30px rgba(16,185,129,0.3);">
+          <div class="setup-ready-hero-icon" style="width: 72px; height: 72px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 2.2rem; margin: 0 auto 1.25rem;">
             🎯
           </div>
 
-          <h2 style="font-size: 1.9rem; font-weight: 800; color: var(--text-main); margin: 0 0 0.5rem; letter-spacing: -0.02em;">
+          <h2 class="setup-ready-title" style="font-size: 1.9rem; font-weight: 800; margin: 0 0 0.5rem; letter-spacing: -0.02em;">
             Ready to Begin Your Interview
           </h2>
-          <p style="font-size: 1.02rem; color: var(--text-secondary); max-width: 600px; margin: 0 auto 2rem; line-height: 1.5;">
+          <p class="setup-ready-subtitle" style="font-size: 1.02rem; max-width: 600px; margin: 0 auto 2rem; line-height: 1.5;">
             Your AI interviewer and real-time proctoring telemetry are calibrated. Please review your round specifications below before starting.
           </p>
 
           <!-- Specifications Summary Grid -->
-          <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.85rem; max-width: 1000px; margin: 0 auto 2.25rem; text-align: left;">
+          <div class="setup-ready-grid" style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.85rem; max-width: 1000px; margin: 0 auto 2.25rem; text-align: left;">
             
-            <div style="padding: 1rem; background: rgba(255,255,255,0.03); border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-              <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: var(--secondary); margin-bottom: 0.35rem;">Target Role</div>
+            <div class="setup-ready-spec-card" style="padding: 1rem; border-radius: var(--radius-md);">
+              <div class="setup-ready-spec-label is-teal" style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; margin-bottom: 0.35rem;">Target Role</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">${selectedRole.icon}</span>
-                <strong style="color: var(--text-main); font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(effectiveRoleName)}</strong>
+                <strong class="setup-ready-spec-value" style="font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(effectiveRoleName)}</strong>
               </div>
             </div>
 
-            <div style="padding: 1rem; background: rgba(255,255,255,0.03); border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-              <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: var(--primary-light); margin-bottom: 0.35rem;">Seniority Level</div>
+            <div class="setup-ready-spec-card" style="padding: 1rem; border-radius: var(--radius-md);">
+              <div class="setup-ready-spec-label is-indigo" style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; margin-bottom: 0.35rem;">Seniority Level</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">🎖️</span>
-                <strong style="color: var(--text-main); font-size: 0.92rem;">${escapeHtml(selectedLevel)}</strong>
+                <strong class="setup-ready-spec-value" style="font-size: 0.92rem;">${escapeHtml(selectedLevel)}</strong>
               </div>
             </div>
 
-            <div style="padding: 1rem; background: rgba(255,255,255,0.03); border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-              <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: #34d399; margin-bottom: 0.35rem;">Duration & Questions</div>
+            <div class="setup-ready-spec-card" style="padding: 1rem; border-radius: var(--radius-md);">
+              <div class="setup-ready-spec-label is-emerald" style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; margin-bottom: 0.35rem;">Duration & Questions</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">⏱️</span>
-                <strong style="color: var(--text-main); font-size: 0.92rem;">${questions.length} Qs • ${timerMinutes} Mins</strong>
+                <strong class="setup-ready-spec-value" style="font-size: 0.92rem;">${questions.length} Qs • ${timerMinutes} Mins</strong>
               </div>
             </div>
 
-            <div style="padding: 1rem; background: rgba(255,255,255,0.03); border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-              <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: #38bdf8; margin-bottom: 0.35rem;">Answering Flow</div>
+            <div class="setup-ready-spec-card" style="padding: 1rem; border-radius: var(--radius-md);">
+              <div class="setup-ready-spec-label is-blue" style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; margin-bottom: 0.35rem;">Answering Flow</div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span style="font-size: 1.25rem;">⚡</span>
                 <div>
-                  <strong style="color: var(--text-main); font-size: 0.92rem; display: block;">Hybrid Active</strong>
-                  <span style="font-size: 0.66rem; color: #7dd3fc; font-weight: 600;">Switchable live</span>
+                  <strong class="setup-ready-spec-value" style="font-size: 0.92rem; display: block;">Hybrid Active</strong>
+                  <span class="setup-ready-spec-subnote" style="font-size: 0.66rem; font-weight: 600;">Switchable live</span>
                 </div>
               </div>
             </div>
 
-            <div style="padding: 1rem; background: rgba(255,255,255,0.03); border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
-              <div style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: #d8b4fe; margin-bottom: 0.35rem;">Allotted Interviewer</div>
+            <div class="setup-ready-spec-card" style="padding: 1rem; border-radius: var(--radius-md);">
+              <div class="setup-ready-spec-label is-purple" style="font-size: 0.7rem; text-transform: uppercase; font-weight: 700; margin-bottom: 0.35rem;">Allotted Interviewer</div>
               <div style="display: flex; align-items: center; gap: 0.55rem;">
                 <img 
                   src="${activePersonaObj.avatarImage}" 
                   alt="${activePersonaObj.name}" 
-                  style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 1.5px solid rgba(255,255,255,0.25);" 
+                  class="setup-ready-avatar"
+                  style="width: 28px; height: 28px; border-radius: 50%; object-fit: cover;"
                 />
                 <div style="min-width: 0;">
-                  <strong style="color: var(--text-main); font-size: 0.92rem; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${activePersonaObj.name}</strong>
-                  <span style="font-size: 0.66rem; color: ${activePersonaObj.gender === 'male' ? '#38bdf8' : '#e879f9'}; font-weight: 700;">
+                  <strong class="setup-ready-spec-value" style="font-size: 0.92rem; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${activePersonaObj.name}</strong>
+                  <span class="setup-ready-voice-tag ${activePersonaObj.gender === 'male' ? 'is-male' : 'is-female'}" style="font-size: 0.66rem; font-weight: 700;">
                     ${activePersonaObj.gender === 'male' ? '👨 Male Voice' : '👩 Female Voice'}
                   </span>
                 </div>
@@ -1165,17 +1166,17 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
           </div>
 
           <!-- Readiness Checklist -->
-          <div style="max-width: 720px; margin: 0 auto 2.25rem; padding: 1.25rem; background: rgba(0,0,0,0.3); border-radius: var(--radius-md); border: 1px solid var(--border-subtle); display: flex; justify-content: space-around; align-items: center; flex-wrap: wrap; gap: 1rem;">
-            <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; color: #34d399;">
+          <div class="setup-ready-checklist" style="max-width: 720px; margin: 0 auto 2.25rem; padding: 1.25rem; border-radius: var(--radius-md); display: flex; justify-content: space-around; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div class="setup-ready-check-item" style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; font-weight: 600;">
               <span>✓</span> Microphone Ready
             </div>
-            <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; color: #34d399;">
+            <div class="setup-ready-check-item" style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; font-weight: 600;">
               <span>✓</span> Camera &amp; AI Proctoring Active
             </div>
-            <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; color: #34d399;">
+            <div class="setup-ready-check-item" style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; font-weight: 600;">
               <span>✓</span> Speech Engine Calibrated
             </div>
-            <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; color: #34d399;">
+            <div class="setup-ready-check-item" style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; font-weight: 600;">
               <span>✓</span> Rubric Loaded (${questions.length} Questions)
             </div>
           </div>
@@ -1185,14 +1186,12 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             <button 
               type="button" 
               id="launch-interview-btn" 
-              class="btn btn-primary" 
+              class="btn btn-primary setup-ready-launch-btn"
               style="
                 padding: 1.15rem 3.5rem; 
                 font-size: 1.15rem; 
                 font-weight: 800; 
                 border-radius: 9999px; 
-                background: linear-gradient(135deg, #10b981 0%, #0284c7 100%); 
-                box-shadow: 0 0 40px rgba(16,185,129,0.5); 
                 display: inline-flex; 
                 align-items: center; 
                 gap: 0.75rem; 
@@ -1204,7 +1203,7 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               <span>Start Interview Now</span>
             </button>
 
-            <button type="button" id="step3-back-btn" class="btn btn-secondary btn-sm" style="border-radius: 9999px; margin-top: 0.5rem; color: var(--text-muted);">
+            <button type="button" id="step3-back-btn" class="btn btn-secondary btn-sm setup-ready-back-btn" style="border-radius: 9999px; margin-top: 0.5rem;">
               ← Back to Modify Settings
             </button>
           </div>

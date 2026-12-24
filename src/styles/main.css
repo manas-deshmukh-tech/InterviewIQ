@@ -6834,6 +6834,130 @@ body.logged-in-app #app.container {
   border-top: 1px solid rgba(59, 130, 246, 0.2);
 }
 
+/* ==========================================================================
+   Interview Setup Step 3 — Ready to Begin Your Interview
+   ========================================================================== */
+
+.setup-ready-card {
+  border: 1.5px solid rgba(16, 185, 129, 0.35);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.06) 0%, rgba(15, 23, 42, 0.6) 100%);
+}
+
+.setup-ready-hero-icon {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(2, 132, 199, 0.2) 100%);
+  border: 2px solid rgba(16, 185, 129, 0.5);
+  box-shadow: 0 0 30px rgba(16, 185, 129, 0.3);
+}
+
+.setup-ready-title,
+.setup-ready-spec-value {
+  color: var(--text-main);
+}
+
+.setup-ready-subtitle {
+  color: var(--text-secondary);
+}
+
+.setup-ready-spec-card {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+}
+
+.setup-ready-spec-label.is-teal { color: var(--secondary); }
+.setup-ready-spec-label.is-indigo { color: var(--primary-light); }
+.setup-ready-spec-label.is-emerald { color: #34d399; }
+.setup-ready-spec-label.is-blue { color: #38bdf8; }
+.setup-ready-spec-label.is-purple { color: #d8b4fe; }
+
+.setup-ready-spec-subnote { color: #7dd3fc; }
+.setup-ready-avatar { border: 1.5px solid rgba(255, 255, 255, 0.25); }
+.setup-ready-voice-tag.is-male { color: #38bdf8; }
+.setup-ready-voice-tag.is-female { color: #e879f9; }
+
+.setup-ready-checklist {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-subtle);
+}
+
+.setup-ready-check-item { color: #34d399; }
+
+.setup-ready-launch-btn {
+  background: linear-gradient(135deg, #10b981 0%, #0284c7 100%);
+  box-shadow: 0 0 40px rgba(16, 185, 129, 0.5);
+}
+
+.setup-ready-back-btn { color: var(--text-muted); }
+
+[data-theme="light"] .setup-ready-card {
+  background: linear-gradient(180deg, #ffffff 0%, #eff6ff 100%);
+  border: 1.5px solid rgba(0, 125, 145, 0.28);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.07);
+}
+
+[data-theme="light"] .setup-ready-hero-icon {
+  background: linear-gradient(135deg, #e0f2fe 0%, #d1fae5 100%);
+  border-color: rgba(0, 125, 145, 0.4);
+  box-shadow: 0 8px 24px rgba(0, 125, 145, 0.16);
+}
+
+[data-theme="light"] .setup-ready-title,
+[data-theme="light"] .setup-ready-spec-value {
+  color: #0f172a;
+}
+
+[data-theme="light"] .setup-ready-subtitle {
+  color: #334155;
+}
+
+[data-theme="light"] .setup-ready-spec-card {
+  background: #f8fbff;
+  border: 1px solid rgba(59, 130, 246, 0.22);
+}
+
+[data-theme="light"] .setup-ready-spec-label.is-teal { color: #007d91; }
+[data-theme="light"] .setup-ready-spec-label.is-indigo { color: #4338ca; }
+[data-theme="light"] .setup-ready-spec-label.is-emerald { color: #047857; }
+[data-theme="light"] .setup-ready-spec-label.is-blue { color: #0369a1; }
+[data-theme="light"] .setup-ready-spec-label.is-purple { color: #6d28d9; }
+
+[data-theme="light"] .setup-ready-spec-subnote { color: #007d91; }
+[data-theme="light"] .setup-ready-avatar { border-color: rgba(0, 125, 145, 0.35); }
+[data-theme="light"] .setup-ready-voice-tag.is-male { color: #0369a1; }
+[data-theme="light"] .setup-ready-voice-tag.is-female { color: #7e22ce; }
+
+[data-theme="light"] .setup-ready-checklist {
+  background: #eaf2ff;
+  border: 1px solid rgba(59, 130, 246, 0.24);
+}
+
+[data-theme="light"] .setup-ready-check-item {
+  color: #047857;
+}
+
+[data-theme="light"] .setup-ready-launch-btn {
+  background: linear-gradient(135deg, #007d91 0%, #0284c7 100%);
+  color: #ffffff;
+  box-shadow: 0 10px 26px rgba(0, 125, 145, 0.32);
+}
+
+[data-theme="light"] .setup-ready-back-btn {
+  color: #334155;
+  border-color: rgba(59, 130, 246, 0.28);
+  background: #ffffff;
+}
+
+@media (max-width: 960px) {
+  .setup-ready-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+  }
+}
+
+@media (max-width: 560px) {
+  .setup-ready-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
 @media (max-width: 960px) {
   .demo-report-snapshot-grid,
   .demo-report-breakdown-grid {
