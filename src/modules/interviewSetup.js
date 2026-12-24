@@ -1011,11 +1011,11 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
               </div>
 
               <!-- Audio Recording Opt-In -->
-              <div style="padding: 0.85rem; background: rgba(0,0,0,0.25); border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
-                <label style="display: flex; align-items: flex-start; gap: 0.75rem; cursor: pointer; font-size: 0.82rem; color: var(--text-secondary); line-height: 1.4;">
+              <div class="setup-optin-card" style="padding: 0.85rem; border-radius: var(--radius-sm);">
+                <label class="setup-optin-label" style="display: flex; align-items: flex-start; gap: 0.75rem; cursor: pointer; font-size: 0.82rem; line-height: 1.4;">
                   <input type="checkbox" id="setup-save-rec" ${saveRecording ? 'checked' : ''} style="margin-top: 3px; accent-color: var(--primary);" />
                   <span>
-                    <strong style="color: var(--text-main);">Opt-in Audio Recording:</strong> Replay responses after interview to inspect vocal inflection and pacing.
+                    <strong class="setup-optin-title">Opt-in Audio Recording:</strong> Replay responses after interview to inspect vocal inflection and pacing.
                   </span>
                 </label>
               </div>
@@ -1023,11 +1023,11 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
             </div>
 
             <!-- Automatically Allotted AI Evaluator & Voice -->
-            <div class="glass-card" style="padding: 1.5rem; border-radius: var(--radius-lg); border-left: 4px solid var(--secondary); background: linear-gradient(135deg, rgba(2,132,199,0.08) 0%, rgba(15,23,42,0.6) 100%);">
+            <div class="glass-card setup-evaluator-card" style="padding: 1.5rem; border-radius: var(--radius-lg); border-left: 4px solid var(--secondary);">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.95rem;">
                 <div>
-                  <label class="input-label" style="margin: 0; display: block; font-weight: 800; font-size: 0.95rem; color: var(--text-main);">Calibrated AI Evaluator &amp; Voice</label>
-                  <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">Assigned automatically to match your target domain.</div>
+                  <label class="input-label setup-evaluator-heading" style="margin: 0; display: block; font-weight: 800; font-size: 0.95rem;">Calibrated AI Evaluator &amp; Voice</label>
+                  <div class="setup-evaluator-subtext" style="font-size: 0.74rem; margin-top: 2px;">Assigned automatically to match your target domain.</div>
                 </div>
                 <span class="badge badge-emerald" style="font-size: 0.68rem;">✓ Auto-Allotted</span>
               </div>
@@ -1035,24 +1035,24 @@ export function renderInterviewSetup(container, currentUser = {}, onStartIntervi
                 <img 
                   src="${assignedInterviewer.avatarImage}" 
                   alt="${assignedInterviewer.name}" 
-                  style="width: 58px; height: 58px; border-radius: 50%; object-fit: cover; border: 2.5px solid var(--secondary); flex-shrink: 0; box-shadow: 0 4px 14px rgba(0,0,0,0.4);" 
+                  style="width: 58px; height: 58px; border-radius: 50%; object-fit: cover; border: 2.5px solid var(--secondary); flex-shrink: 0; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18);"
                 />
                 <div style="flex: 1; min-width: 0;">
                   <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                    <span style="font-weight: 800; font-size: 1.08rem; color: var(--text-main);">${assignedInterviewer.name}</span>
+                    <span class="setup-evaluator-name" style="font-weight: 800; font-size: 1.08rem;">${assignedInterviewer.name}</span>
                     <span class="badge ${assignedInterviewer.gender === 'male' ? 'badge-cyan' : 'badge-purple'}" style="font-size: 0.64rem; padding: 0.15rem 0.5rem;">
                       ${assignedInterviewer.gender === 'male' ? '👨 Male Voice' : '👩 Female Voice'}
                     </span>
                   </div>
-                  <div style="font-size: 0.78rem; color: var(--secondary); font-weight: 600; margin-top: 2px;">${assignedInterviewer.title}</div>
-                  <div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 4px; line-height: 1.4;">${assignedInterviewer.tone}</div>
+                  <div class="setup-evaluator-role" style="font-size: 0.78rem; font-weight: 600; margin-top: 2px;">${assignedInterviewer.title}</div>
+                  <div class="setup-evaluator-tone" style="font-size: 0.75rem; margin-top: 4px; line-height: 1.4;">${assignedInterviewer.tone}</div>
                 </div>
               </div>
 
               <!-- Note: Hybrid Answering Mode Accessible Live During Interview -->
-              <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; gap: 0.65rem; font-size: 0.76rem; color: var(--text-muted);">
+              <div class="setup-evaluator-note" style="margin-top: 1rem; padding-top: 0.85rem; display: flex; align-items: center; gap: 0.65rem; font-size: 0.76rem;">
                 <span style="font-size: 1.15rem;">⚡</span>
-                <span style="line-height: 1.4;"><strong style="color: var(--text-secondary);">Hybrid Answering Flow:</strong> You can switch freely between <em>Direct Auto-Listen</em> and <em>Click to Speak</em> anytime directly inside the active interview screen.</span>
+                <span style="line-height: 1.4;"><strong>Hybrid Answering Flow:</strong> You can switch freely between <em>Direct Auto-Listen</em> and <em>Click to Speak</em> anytime directly inside the active interview screen.</span>
               </div>
             </div>
 
